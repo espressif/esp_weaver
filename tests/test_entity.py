@@ -93,7 +93,7 @@ class TestESPWeaverBaseEntity:
         assert device_info["serial_number"] == TEST_NODE_ID
         assert device_info["manufacturer"] == "acme"
         assert device_info["model"] == "Acme Bulb"
-        assert not {"model_id", "sw_version"} & device_info.keys()
+        assert "model_id" not in device_info and "sw_version" not in device_info
 
     def test_entity_uses_coordinator_device_name(
         self,

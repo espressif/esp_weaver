@@ -153,7 +153,7 @@ class TestWaterHeaterCapabilities:
         assert entity.min_temp == 30
         assert entity.max_temp == 75
         assert entity.target_temperature_step == 1
-        assert entity.temperature_unit == UnitOfTemperature.CELSIUS
+        assert entity.native_temperature_unit == UnitOfTemperature.CELSIUS
 
 
 class TestWaterHeaterReads:
@@ -177,8 +177,8 @@ class TestWaterHeaterReads:
         )
 
         assert entity.current_operation == "performance"
-        assert entity.target_temperature == 60
-        assert entity.current_temperature == 48.5
+        assert entity.native_target_temperature == 60
+        assert entity.native_current_temperature == 48.5
 
     def test_an_unknown_operation_falls_back(
         self, coordinator: MagicMock, caplog: pytest.LogCaptureFixture
@@ -261,3 +261,43 @@ class TestWaterHeaterWrites:
         await entity.async_set_temperature()
 
         coordinator.api.set_params.assert_not_awaited()
+
+
+# The temperature properties Home Assistant 2026.11 renamed to native_*.
+TEMPERATURE_NAMES = ("temperature_unit", "current_temperature", "target_temperature")
+
+
+class TestWaterHeaterTemperatureNames:
+    """The temperatures, under the names old and new Home Assistant read."""
+
+    @pytest.mark.parametrize("name", TEMPERATURE_NAMES)
+    def test_each_temperature_is_provided_under_both_names(self, name: str) -> None:
+        """Home Assistant 2026.11 reads native_*, earlier releases the old name."""
+        native = f"native_{name}"
+        provider = next(
+            cls
+            for cls in ESPWeaverWaterHeater.__mro__
+            if name in vars(cls) or native in vars(cls)
+        )
+
+        assert provider.__module__.startswith("custom_components.esp_weaver")
+        assert vars(provider)[name] is vars(provider)[native]
+
+    def test_home_assistant_shows_what_the_device_reports(
+        self, hass: HomeAssistant, coordinator: MagicMock
+    ) -> None:
+        """Whichever names this Home Assistant reads, the state carries the values."""
+        entity = _entity(
+            coordinator, hass, report={POWER: True, SETPOINT: 60.0, CURRENT: 48.5}
+        )
+
+        state = entity.state_attributes
+        assert state["current_temperature"] == 48.5
+        assert state["temperature"] == 60.0
+
+    @pytest.mark.parametrize("name", ["native_temperature_unit", "temperature_unit"])
+    def test_the_unit_is_the_same_under_both_names(
+        self, coordinator: MagicMock, name: str
+    ) -> None:
+        """Celsius unless the profile says otherwise."""
+        assert getattr(_entity(coordinator), name) == UnitOfTemperature.CELSIUS

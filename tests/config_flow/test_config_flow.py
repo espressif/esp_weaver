@@ -105,6 +105,7 @@ from custom_components.esp_weaver.flows.const import (
     STEP_USER,
     STEP_WIFI_CONFIG,
 )
+from custom_components.esp_weaver.flows.profile_choice import markdown_literal
 from custom_components.esp_weaver.helpers.translations import COMMON_CATEGORY
 from custom_components.esp_weaver.identity import DOMAIN
 from custom_components.esp_weaver.iot.cloud import CloudDeviceInfo
@@ -287,6 +288,18 @@ def _options(result: Any) -> dict[str, str]:
         option["value"]: option["label"]
         for option in schema[selector_field].config["options"]
     }
+
+
+def _lines(result: Any) -> list[str]:
+    """Return the vendor or product list as the user reads it, in order.
+
+    These lists post back the line itself, which is checked here.
+    """
+    schema = result["data_schema"].schema
+    selector_field = next(iter(schema))
+    options = schema[selector_field].config["options"]
+    assert all(option["value"] == option["label"] for option in options)
+    return [option["label"] for option in options]
 
 
 def _offers_back(result: Any) -> bool:
@@ -706,7 +719,7 @@ class TestFollowingARepositoryRef:
         )
 
         assert result["step_id"] == STEP_PROFILE_VENDOR
-        assert "acme" in _options(result)
+        assert "acme" in _lines(result)
         note = result["description_placeholders"]["repository"]
         assert "#123" in note
         assert COMMIT[:7] in note
@@ -843,26 +856,20 @@ class TestChoosingTheProduct:
         """Every product Espressif ships is one the user can pick."""
         result = await _at_vendor(hass)
 
-        vendors = _options(result)
-        assert "espressif" in vendors
-        # A list of brands, nothing else on the line.
-        assert vendors["espressif"] == "Espressif"
+        # A list of brands, nothing else on the line: not the vendor id.
+        assert _lines(result) == ["Espressif"]
 
-        result = await _configure(hass, result, {FIELD_VENDOR: "espressif"})
+        result = await _configure(hass, result, {FIELD_VENDOR: "Espressif"})
 
         assert result["step_id"] == STEP_PROFILE_SELECT
         assert result["description_placeholders"]["vendor"] == "Espressif"
-        offered = _options(result)
         assert {
-            f"{SOURCE_BUILTIN}:espressif/{product}.yaml"
-            for product in (
-                "switch",
-                "lightbulb",
-                "humidifier",
-                "fan",
-                "temperature_sensor",
-            )
-        } <= set(offered)
+            "Switch-*",
+            "Lightbulb-*",
+            "Humidifier-*",
+            "Fan-*",
+            "Temperature sensor-*",
+        } <= set(_lines(result))
 
     async def test_a_vendors_products_are_named_and_ordered_by_kind(
         self, hass: HomeAssistant
@@ -872,20 +879,19 @@ class TestChoosingTheProduct:
             hass, await _at_vendor(hass), {FIELD_VENDOR: "espressif"}
         )
 
-        offered = _options(result)
-        assert offered[f"{SOURCE_BUILTIN}:espressif/lightbulb.yaml"] == "Lightbulb-*"
-        assert offered[f"{SOURCE_BUILTIN}:espressif/humidifier.yaml"] == "Humidifier-*"
+        offered = _lines(result)
+        assert "Lightbulb-*" in offered
+        assert "Humidifier-*" in offered
         # The vendor was the previous step, and the device type and the group
         # are not the user's concern: none of them is on the line.
-        assert not offered[SWITCH_KEY].startswith("Espressif")
-        assert "esp.device" not in offered[SWITCH_KEY]
-        assert "·" not in offered[SWITCH_KEY]
+        assert "Switch-*" in offered
+        assert not any(
+            line.startswith("Espressif") or "esp.device" in line or "·" in line
+            for line in offered
+        )
         # Still ordered by kind, so like products sit together: lighting before
         # switches.
-        keys = list(offered)
-        assert keys.index(f"{SOURCE_BUILTIN}:espressif/lightbulb.yaml") < keys.index(
-            SWITCH_KEY
-        )
+        assert offered.index("Lightbulb-*") < offered.index("Switch-*")
 
     async def test_product_labels_follow_home_assistant_language(
         self, hass: HomeAssistant
@@ -894,13 +900,57 @@ class TestChoosingTheProduct:
         hass.config.language = "zh-Hans"
 
         result = await _at_vendor(hass)
-        assert _options(result)["espressif"] == "乐鑫"
-        result = await _configure(hass, result, {FIELD_VENDOR: "espressif"})
+        assert _lines(result) == ["乐鑫"]
+        result = await _configure(hass, result, {FIELD_VENDOR: "乐鑫"})
 
-        offered = _options(result)
+        offered = _lines(result)
         assert result["description_placeholders"]["vendor"] == "乐鑫"
-        assert offered[f"{SOURCE_BUILTIN}:espressif/lightbulb.yaml"] == "灯泡-*"
-        assert offered[f"{SOURCE_BUILTIN}:espressif/switch.yaml"] == "开关-*"
+        assert "灯泡-*" in offered
+        assert "开关-*" in offered
+
+    @pytest.mark.usefixtures("security")
+    async def test_the_line_picked_is_the_product_it_names(
+        self, hass: HomeAssistant, discovered: AsyncMock
+    ) -> None:
+        """The form posts the line itself; the product behind it is the one bound.
+
+        The id or key is still accepted, so the choice does not depend on the
+        language.
+        """
+        hass.config.language = "zh-Hans"
+        discovered.return_value = [_advertised(model="*")]
+
+        by_line = await _at_device_list(hass, "乐鑫", "灯泡-*")
+        by_key = await _at_device_list(hass, "espressif", LIGHTBULB_KEY)
+
+        matched = by_line["description_placeholders"]["matched"]
+        assert "乐鑫 › 灯泡-" in matched
+        assert by_key["description_placeholders"]["matched"] == matched
+
+    async def test_two_vendors_with_one_name_are_told_apart_by_id(
+        self, hass: HomeAssistant, own_config_dir: Path
+    ) -> None:
+        """Each line is also what the form posts back, so no two can read the same."""
+        _write_profile(
+            own_config_dir,
+            "clone.yaml",
+            yaml.safe_dump(
+                {
+                    **yaml.safe_load(
+                        _profile(vendor="acme", product="bulb", model="A1")
+                    ),
+                    "vendor_label": "Espressif",
+                }
+            ),
+        )
+
+        result = await _at_vendor(hass)
+
+        assert _lines(result) == ["Espressif (acme)", "Espressif (espressif)"]
+        result = await _configure(hass, result, {FIELD_VENDOR: "Espressif (acme)"})
+        assert result["step_id"] == STEP_PROFILE_SELECT
+        assert result["description_placeholders"]["vendor"] == "Espressif"
+        assert _lines(result) == ["Bulb-A1"]
 
     async def test_a_vendor_not_in_the_list_is_refused(
         self, hass: HomeAssistant
@@ -927,8 +977,7 @@ class TestChoosingTheProduct:
     ) -> None:
         """Dozens of entries need a filter; HA only renders one with custom_value.
 
-        Text that matches no entry arrives as an unknown key and is refused,
-        so typing cannot bind a device to a product that is not in the list.
+        Text that matches no line is refused, even a prefix of a line.
         """
         result = await _at_vendor(hass)
         schema = result["data_schema"].schema
@@ -938,7 +987,7 @@ class TestChoosingTheProduct:
         schema = result["data_schema"].schema
         assert schema[next(iter(schema))].config["custom_value"] is True
 
-        result = await _configure(hass, result, {FIELD_PROFILE: "lightbu"})
+        result = await _configure(hass, result, {FIELD_PROFILE: "Lightbu"})
 
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == STEP_PROFILE_SELECT
@@ -961,12 +1010,12 @@ class TestChoosingTheProduct:
             hass, await _at_vendor(hass), {FIELD_VENDOR: "espressif"}
         )
 
-        offered = _options(result)
+        offered = _lines(result)
         # The user picks between the two; no path is needed to tell them apart.
-        assert offered["local:switch.yaml"] == "My switch-*  [custom file]"
-        assert offered[SWITCH_KEY] == "Switch-*  [built-in]"
+        assert "My switch-*  [custom file]" in offered
+        assert "Switch-*  [built-in]" in offered
         # A product held in one place is not marked, whatever the others do.
-        assert offered[LIGHTBULB_KEY] == "Lightbulb-*"
+        assert "Lightbulb-*" in offered
 
     async def test_one_source_for_the_whole_vendor_is_not_repeated(
         self, hass: HomeAssistant
@@ -976,9 +1025,9 @@ class TestChoosingTheProduct:
             hass, await _at_vendor(hass), {FIELD_VENDOR: "espressif"}
         )
 
-        offered = _options(result)
-        assert offered[SWITCH_KEY] == "Switch-*"
-        assert not any("[" in label for label in offered.values())
+        offered = _lines(result)
+        assert "Switch-*" in offered
+        assert not any("[" in label for label in offered)
 
     async def test_an_identical_copy_is_not_a_second_line(
         self, hass: HomeAssistant, own_config_dir: Path
@@ -993,11 +1042,11 @@ class TestChoosingTheProduct:
             hass, await _at_vendor(hass), {FIELD_VENDOR: "espressif"}
         )
 
-        offered = _options(result)
-        # The user's folder comes first in list order, so its copy stands.
-        assert offered["local:switch.yaml"] == "Switch-*"
-        assert SWITCH_KEY not in offered
-        assert not any("[" in label for label in offered.values())
+        offered = _lines(result)
+        # One line, unmarked: the user's folder comes first in list order, so
+        # its copy stands, and the built-in one is not a second line.
+        assert offered.count("Switch-*") == 1
+        assert not any("[" in label for label in offered)
 
     async def test_the_copy_kept_from_the_first_device_hides_behind_its_original(
         self, hass: HomeAssistant
@@ -1011,10 +1060,9 @@ class TestChoosingTheProduct:
             hass, await _at_vendor(hass), {FIELD_VENDOR: "espressif"}
         )
 
-        offered = _options(result)
-        assert offered[f"{SOURCE_BUILTIN}:espressif/lightbulb.yaml"] == "Lightbulb-*"
-        assert f"cached:espressif/lightbulb@{lightbulb.hash}" not in offered
-        assert not any("[" in label for label in offered.values())
+        offered = _lines(result)
+        assert offered.count("Lightbulb-*") == 1
+        assert not any("[" in label for label in offered)
 
     async def test_a_kept_copy_that_differs_is_a_second_line(
         self, hass: HomeAssistant
@@ -1037,15 +1085,11 @@ class TestChoosingTheProduct:
             hass, await _at_vendor(hass), {FIELD_VENDOR: "espressif"}
         )
 
-        offered = _options(result)
-        assert offered[f"{SOURCE_BUILTIN}:espressif/lightbulb.yaml"] == (
-            "Lightbulb-*  [built-in]"
-        )
+        offered = _lines(result)
+        assert "Lightbulb-*  [built-in]" in offered
         # No hash: the word is enough to pick by, and the hash says nothing.
-        assert offered[f"cached:espressif/lightbulb@{older.hash}"] == (
-            "Lightbulb, as bound-*  [saved]"
-        )
-        assert offered[SWITCH_KEY] == "Switch-*"
+        assert "Lightbulb, as bound-*  [saved]" in offered
+        assert "Switch-*" in offered
 
     async def test_the_users_own_files_are_named_by_file(
         self, hass: HomeAssistant, own_config_dir: Path
@@ -1060,12 +1104,11 @@ class TestChoosingTheProduct:
 
         result = await _configure(hass, await _at_vendor(hass), {FIELD_VENDOR: "acme"})
 
-        offered = _options(result)
         # Both are custom files, so the file name is the only thing left.
-        assert offered["local:hall.yaml"] == "acme/light-T1  [custom file: hall.yaml]"
-        assert offered["local:porch.yaml"] == (
-            "acme/light-T1  [custom file: porch.yaml]"
-        )
+        assert _lines(result) == [
+            "acme/light-T1  [custom file: hall.yaml]",
+            "acme/light-T1  [custom file: porch.yaml]",
+        ]
 
     async def test_two_products_that_read_the_same_are_told_apart(
         self, hass: HomeAssistant, own_config_dir: Path
@@ -1080,9 +1123,10 @@ class TestChoosingTheProduct:
 
         result = await _configure(hass, await _at_vendor(hass), {FIELD_VENDOR: "acme"})
 
-        offered = _options(result)
-        assert offered["local:light_a.yaml"] == "Light-T1  [light_a.yaml]"
-        assert offered["local:light_b.yaml"] == "Light-T1  [light_b.yaml]"
+        assert _lines(result) == [
+            "Light-T1  [light_a.yaml]",
+            "Light-T1  [light_b.yaml]",
+        ]
 
     @pytest.mark.usefixtures("repository_source_offered")
     async def test_the_repository_is_named_by_the_pull_request_it_follows(
@@ -1099,9 +1143,9 @@ class TestChoosingTheProduct:
 
         result = await _configure(hass, result, {FIELD_VENDOR: "espressif"})
 
-        offered = _options(result)
-        assert offered[SWITCH_KEY] == "Switch-*  [built-in]"
-        assert "Switch, fixed-*  [pull request #123]" in offered.values()
+        offered = _lines(result)
+        assert "Switch-*  [built-in]" in offered
+        assert "Switch, fixed-*  [pull request #123]" in offered
 
     async def test_a_product_not_in_the_list_is_refused(
         self, hass: HomeAssistant
@@ -1139,11 +1183,11 @@ class TestChoosingTheProduct:
         # file, which fails.
         monkeypatch.setattr(mirror_module, "async_download_candidate", _refuse)
         result = await _at_vendor(hass)
-        assert "acme" in _options(result)
+        assert "acme" in _lines(result)
         result = await _configure(hass, result, {FIELD_VENDOR: "acme"})
-        assert _options(result)[listed.key] == "Acme Bulb"
+        assert _lines(result) == ["Acme Bulb"]
 
-        result = await _configure(hass, result, {FIELD_PROFILE: listed.key})
+        result = await _configure(hass, result, {FIELD_PROFILE: "Acme Bulb"})
 
         assert result["step_id"] == STEP_PROFILE_SELECT
         assert result["errors"] == {"base": ERROR_PROFILE_FETCH_FAILED}
@@ -2997,6 +3041,22 @@ class TestProvisioning:
         assert result["data"][CONF_NODE_ID] == "DEV1"
 
 
+class TestMarkdownLiteral:
+    """Values filled into a step's text are shown as written."""
+
+    def test_emphasis_marks_are_escaped(self) -> None:
+        """A model of ``*`` and a title ending in ``-*`` keep their asterisks."""
+        assert markdown_literal("*") == "\\*"
+        assert (
+            markdown_literal("Espressif › Lightbulb-*") == "Espressif › Lightbulb-\\*"
+        )
+        assert markdown_literal("my_model") == "my\\_model"
+
+    def test_plain_text_is_unchanged(self) -> None:
+        """Letters, digits, dashes and spaces need no escaping."""
+        assert markdown_literal("acme › Bulb-A1") == "acme › Bulb-A1"
+
+
 class TestOptionsFlow:
     """Changing which product a device resolves against, after it was added."""
 
@@ -3187,7 +3247,10 @@ class TestOptionsFlow:
 
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == STEP_DEVICE_MISMATCH
-        assert result["description_placeholders"]["reported_model"] == MODEL_GENERIC
+        # The text sets the model in bold; a bare ``*`` would be read as a
+        # third emphasis mark and the model shown as a row of asterisks.
+        assert result["description_placeholders"]["reported_model"] == "\\*"
+        assert result["description_placeholders"]["product"] == "acme › Bulb-A1"
 
         result = await self._answer(hass, result, {})
 

@@ -13,6 +13,7 @@ from homeassistant.components.climate import (
     ClimateEntityFeature,
     HVACMode,
 )
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 import pytest
@@ -235,8 +236,8 @@ class TestClimateReads:
             coordinator, report={POWER: True, CURRENT: 24.5, SETPOINT: 21.0}
         )
 
-        assert entity.current_temperature == 24.5
-        assert entity.target_temperature == 21.0
+        assert entity.native_current_temperature == 24.5
+        assert entity.native_target_temperature == 21.0
 
     def test_names_the_reported_fan_speed(self, coordinator: MagicMock) -> None:
         """The fan speed number is shown under the name the profile gives."""
@@ -320,7 +321,7 @@ class TestClimateWrites:
         coordinator.api.set_params.assert_awaited_once_with(
             TEST_NODE_ID, {DEVICE: {SETPOINT: 22.5}}
         )
-        assert entity.target_temperature == 22.5
+        assert entity.native_target_temperature == 22.5
 
     async def test_a_mode_sent_with_the_setpoint_travels_with_it(
         self, hass: HomeAssistant, coordinator: MagicMock
@@ -378,3 +379,61 @@ class TestClimateWrites:
         coordinator.api.set_params.assert_awaited_once_with(
             TEST_NODE_ID, {DEVICE: {POWER: True, MODE: "Cool"}}
         )
+
+
+# The temperature properties Home Assistant 2026.11 renamed to native_*.
+TEMPERATURE_NAMES = ("temperature_unit", "current_temperature", "target_temperature")
+
+
+class TestClimateTemperatureNames:
+    """The temperatures, under the names old and new Home Assistant read."""
+
+    @pytest.mark.parametrize("name", TEMPERATURE_NAMES)
+    def test_each_temperature_is_provided_under_both_names(self, name: str) -> None:
+        """Home Assistant 2026.11 reads native_*, earlier releases the old name.
+
+        A class providing both is taken at its native name and not reported as
+        deprecated; one providing only the old name stops working in 2027.11.
+        """
+        native = f"native_{name}"
+        provider = next(
+            cls
+            for cls in ESPWeaverClimate.__mro__
+            if name in vars(cls) or native in vars(cls)
+        )
+
+        assert provider.__module__.startswith("custom_components.esp_weaver")
+        assert vars(provider)[name] is vars(provider)[native]
+
+    def test_home_assistant_shows_what_the_device_reports(
+        self, hass: HomeAssistant, coordinator: MagicMock
+    ) -> None:
+        """Whichever names this Home Assistant reads, the state carries the values."""
+        entity = _entity(
+            coordinator, hass, report={POWER: True, CURRENT: 24.5, SETPOINT: 21.0}
+        )
+
+        state = entity.state_attributes
+        assert state["current_temperature"] == 24.5
+        assert state["temperature"] == 21.0
+
+    @pytest.mark.parametrize("name", ["native_temperature_unit", "temperature_unit"])
+    def test_the_unit_is_the_profiles_under_both_names(
+        self, coordinator: MagicMock, name: str
+    ) -> None:
+        """Celsius unless the profile says otherwise, and the same either way."""
+        celsius = _entity(coordinator)
+        fahrenheit = _entity(coordinator, unit="°F")
+
+        assert getattr(celsius, name) == UnitOfTemperature.CELSIUS
+        assert getattr(fahrenheit, name) == UnitOfTemperature.FAHRENHEIT
+
+    def test_a_fahrenheit_device_is_converted_for_a_celsius_home(
+        self, hass: HomeAssistant, coordinator: MagicMock
+    ) -> None:
+        """Home Assistant converts from the unit the entity names as its own."""
+        entity = _entity(
+            coordinator, hass, report={POWER: True, CURRENT: 77.0}, unit="°F"
+        )
+
+        assert entity.state_attributes["current_temperature"] == 25.0

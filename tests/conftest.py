@@ -4,6 +4,32 @@
 
 """Fixtures for ESP-Weaver integration tests."""
 
+# The pytest plugin for Home Assistant moved: releases through 2026.10 ship
+# ``pytest-homeassistant-custom-component``; from 2026.11 the same fixtures live
+# in ``pytest-homeassistant``. Keep both import names working so the suite runs
+# against either package.
+import importlib
+import sys
+
+try:
+    import pytest_homeassistant as _ph
+
+    sys.modules.setdefault("pytest_homeassistant_custom_component", _ph)
+    for _sub in (
+        "common",
+        "typing",
+        "plugins",
+        "syrupy",
+        "test_util",
+        "test_util.aiohttp",
+    ):
+        sys.modules.setdefault(
+            f"pytest_homeassistant_custom_component.{_sub}",
+            importlib.import_module(f"pytest_homeassistant.{_sub}"),
+        )
+except ImportError:
+    pass
+
 from collections.abc import Generator, Iterable
 from contextlib import suppress
 import json

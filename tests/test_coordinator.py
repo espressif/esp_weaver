@@ -1413,6 +1413,70 @@ class TestFirmwareVersionOnTheDevicePage:
         assert device is not None
         assert device.sw_version == "1.2.3"
 
+    async def test_the_device_is_looked_up_within_its_entry_where_that_exists(
+        self,
+        hass: HomeAssistant,
+        mock_esp_api: MagicMock,
+        mock_config_entry_data: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Home Assistant 2026.11 reports the lookup by identifier alone."""
+        entry = MockConfigEntry(domain=DOMAIN, data=mock_config_entry_data)
+        entry.add_to_hass(hass)
+        devices = dr.async_get(hass)
+        registered = devices.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, TEST_NODE_ID)}
+        )
+        asked: list[tuple[tuple[str, str], str]] = []
+
+        def within_entry(
+            identifier: tuple[str, str], config_entry_id: str
+        ) -> dr.DeviceEntry:
+            asked.append((identifier, config_entry_id))
+            return registered
+
+        # The release the tests run on may have neither or both; this one
+        # has the new lookup, and the old one is not to be touched.
+        monkeypatch.setattr(
+            devices, "async_get_device_by_identifier", within_entry, raising=False
+        )
+        monkeypatch.setattr(
+            devices, "async_get_device", MagicMock(side_effect=AssertionError)
+        )
+        mock_esp_api.get_firmware_version = MagicMock(return_value="1.2.3")
+
+        self._coordinator(hass, mock_esp_api, entry)._publish_reported_identity()
+
+        assert asked == [((DOMAIN, TEST_NODE_ID), entry.entry_id)]
+        device = devices.async_get(registered.id)
+        assert device is not None
+        assert device.sw_version == "1.2.3"
+
+    async def test_the_device_is_looked_up_by_identifier_where_that_is_all_there_is(
+        self,
+        hass: HomeAssistant,
+        mock_esp_api: MagicMock,
+        mock_config_entry_data: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Releases before 2026.11 have no lookup within an entry."""
+        entry = MockConfigEntry(domain=DOMAIN, data=mock_config_entry_data)
+        entry.add_to_hass(hass)
+        devices = dr.async_get(hass)
+        registered = devices.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, TEST_NODE_ID)}
+        )
+        monkeypatch.delattr(
+            dr.DeviceRegistry, "async_get_device_by_identifier", raising=False
+        )
+        mock_esp_api.get_firmware_version = MagicMock(return_value="1.2.3")
+
+        self._coordinator(hass, mock_esp_api, entry)._publish_reported_identity()
+
+        device = devices.async_get(registered.id)
+        assert device is not None
+        assert device.sw_version == "1.2.3"
+
     async def test_an_unchanged_version_is_not_written_again(
         self,
         hass: HomeAssistant,

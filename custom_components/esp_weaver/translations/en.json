@@ -180,7 +180,7 @@
       },
       "pop_input": {
         "title": "Enter Proof of Possession (PoP)",
-        "description": "You can find the PoP on the device's **Node Info** page in the ESP RainMaker app. Enter it here.",
+        "description": "You can find the PoP in the ESP RainMaker Apps, on the node details page. Enter it here.",
         "data": {
           "custom_pop": "PoP",
           "action": "Action"
@@ -705,7 +705,7 @@
       "description": "The profile `{filename}` is stored in `{directory}`, which is replaced when ESP-Weaver is updated.\n\nMove the profile to `{custom_dir}` in your Home Assistant configuration directory, then run the `esp_weaver.reload` action. Profiles in that directory are preserved during updates."
     },
     "profile_update": {
-      "title": "Product update available for {label}",
+      "title": "Product update available for {product_label}",
       "fix_flow": {
         "step": {
           "confirm": {

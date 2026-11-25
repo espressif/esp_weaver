@@ -4,6 +4,8 @@
 
 """Test what one poll of a node consists of, for each way a node is reached."""
 
+import logging
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -88,6 +90,55 @@ class TestLocalPoll:
         assert await local.poll() is True
 
         mock_esp_api.publish_params.assert_not_awaited()
+
+    async def test_params_that_are_not_json_are_warned_about_once(
+        self,
+        local: LocalPoller,
+        mock_esp_api: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Firmware does not escape a quote in a string; the reason has to be visible."""
+        spoiled = b'{"Speaker": {"Media Title": "The "Best" Of", "Volume": 5}}'
+        mock_esp_api.read_properties = AsyncMock(
+            return_value=[{"name": "params", "value": spoiled}]
+        )
+
+        with caplog.at_level(logging.WARNING):
+            assert await local.poll() is True
+            assert await local.poll() is True
+
+        mock_esp_api.publish_params.assert_not_awaited()
+        (record,) = caplog.records
+        assert TEST_NODE_ID in record.getMessage()
+        assert "not valid JSON" in record.getMessage()
+        assert 'The "Best" Of' in record.getMessage()
+
+    async def test_the_warning_is_not_repeated_while_other_values_change(
+        self,
+        local: LocalPoller,
+        mock_esp_api: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A value beside the fault changes on each read; the fault is one fault."""
+
+        def spoiled(volume: int) -> list[dict[str, Any]]:
+            text = (
+                f'{{"Speaker": {{"Media Title": "The "Best" Of", "Volume": {volume}}}}}'
+            )
+            return [{"name": "params", "value": text.encode()}]
+
+        healthy = [{"name": "params", "value": b'{"Speaker": {"Volume": 7}}'}]
+        mock_esp_api.read_properties = AsyncMock(
+            side_effect=[spoiled(5), spoiled(6), healthy, spoiled(8)]
+        )
+
+        with caplog.at_level(logging.WARNING):
+            for _ in range(4):
+                assert await local.poll() is True
+
+        # Once when it started, and once more after it had gone away.
+        assert len(caplog.records) == 2
+        mock_esp_api.publish_params.assert_awaited_once()
 
     async def test_a_node_that_could_not_be_asked_says_so(
         self, local: LocalPoller, mock_esp_api: MagicMock

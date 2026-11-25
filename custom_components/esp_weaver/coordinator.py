@@ -41,6 +41,21 @@ _LOGGER = logging.getLogger(__name__)
 DEFAULT_UPDATE_INTERVAL: Final = timedelta(seconds=DEFAULT_UPDATE_INTERVAL_SECONDS)
 
 
+def _device_of(
+    registry: dr.DeviceRegistry, node_id: str, entry_id: str
+) -> dr.DeviceEntry | None:
+    """Return the device registered for a node, if any.
+
+    Home Assistant 2026.11 looks a device up within its config entry and
+    deprecates the lookup by identifier alone; older releases have only that.
+    """
+    within_entry = getattr(registry, "async_get_device_by_identifier", None)
+    if within_entry is None:
+        return registry.async_get_device(identifiers={(DOMAIN, node_id)})
+    device: dr.DeviceEntry | None = within_entry((DOMAIN, node_id), entry_id)
+    return device
+
+
 class ESPDataUpdateCoordinator(DataUpdateCoordinator[None]):
     """The poll loop for one ESP-Weaver node.
 
@@ -296,7 +311,7 @@ class ESPDataUpdateCoordinator(DataUpdateCoordinator[None]):
             return
 
         registry = dr.async_get(self.hass)
-        device = registry.async_get_device(identifiers={(DOMAIN, self.node_id)})
+        device = _device_of(registry, self.node_id, self.config_entry.entry_id)
         if device is None:
             return
 

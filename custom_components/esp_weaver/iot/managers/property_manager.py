@@ -161,7 +161,9 @@ class PropertyManager:
         label = ", ".join(params)
 
         try:
-            command_str = json.dumps(params)
+            # As UTF-8, not \uXXXX: firmware takes a string as the bytes
+            # between its quotes and does not undo JSON escapes.
+            command_str = json.dumps(params, ensure_ascii=False)
         except (ValueError, TypeError):
             _LOGGER.exception("Invalid property parameters for node_id=%s", node_id)
             return WriteOutcome.REFUSED

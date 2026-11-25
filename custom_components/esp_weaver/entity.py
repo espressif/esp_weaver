@@ -463,9 +463,14 @@ class ESPWeaverThermostatEntity(ESPWeaverCompositeEntity):
 
     Climate and water_heater differ in how they fold power and mode together,
     but their temperature half is the same.
+
+    Home Assistant 2026.11 renamed the temperature properties to ``native_*``
+    and stops reading the old names in 2027.11, so each is defined under the
+    new name and aliased to the old one. The aliases are hidden from the type
+    checker, because the old names are final from 2026.11.
     """
 
-    _attr_temperature_unit: str
+    _temperature_unit: str = UnitOfTemperature.CELSIUS
     _attr_min_temp: float
     _attr_max_temp: float
     _attr_target_temperature_step: float | None
@@ -474,7 +479,7 @@ class ESPWeaverThermostatEntity(ESPWeaverCompositeEntity):
         """Adopt the profile's unit and the setpoint range the firmware reported."""
         # RainMaker firmware reports Celsius unless the profile says otherwise;
         # Home Assistant converts for display either way.
-        self._attr_temperature_unit = self._binding.unit or UnitOfTemperature.CELSIUS
+        self._temperature_unit = self._binding.unit or UnitOfTemperature.CELSIUS
         target = self._binding.attributes.get(ATTR_TARGET_TEMPERATURE)
         if target is None:
             return
@@ -493,14 +498,25 @@ class ESPWeaverThermostatEntity(ESPWeaverCompositeEntity):
         return modes
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_temperature_unit(self) -> str:
+        """Return the unit the device reports temperatures in."""
+        return self._temperature_unit
+
+    @property
+    def native_current_temperature(self) -> float | None:
         """Return the temperature the device is measuring, if it reports one."""
         return self._value(ATTR_CURRENT_TEMPERATURE, float)
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the setpoint, if the device has one."""
         return self._value(ATTR_TARGET_TEMPERATURE, float)
+
+    if not TYPE_CHECKING:
+        # The names Home Assistant reads before 2026.11.
+        temperature_unit = native_temperature_unit
+        current_temperature = native_current_temperature
+        target_temperature = native_target_temperature
 
 
 class ESPWeaverPoweredEntity(ESPWeaverCompositeEntity):

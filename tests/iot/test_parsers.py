@@ -9,11 +9,14 @@ import json
 import pytest
 
 from custom_components.esp_weaver.iot.parsers.property_parser import (
+    REDACTED,
     decode_property_value,
     firmware_version_from_config,
     firmware_version_from_properties,
     get_raw_params,
     model_id_from_config,
+    params_fault,
+    without_pop,
 )
 
 
@@ -145,6 +148,104 @@ class TestGetRawParams:
     def test_decode_string_non_dict_json(self, value: str) -> None:
         """Test decoding a string that parses to something other than a dict."""
         assert decode_property_value(value) is None
+
+
+class TestParamsFault:
+    """Telling params that are not valid JSON from params that are absent."""
+
+    def test_an_unescaped_quote_is_named_with_where_it_is(self) -> None:
+        """What is wrong and the text around it are both given."""
+        spoiled = b'{"Speaker": {"Media Title": "The "Best" Of"}}'
+
+        fault = params_fault([{"name": "params", "value": spoiled}])
+
+        assert fault is not None
+        assert "delimiter" in fault
+        assert 'The "Best' in fault
+
+    @pytest.mark.parametrize(
+        "properties",
+        [
+            None,
+            [],
+            [{"name": "params", "value": b'{"Light": {"Power": true}}'}],
+            [{"name": "params", "value": {"Light": {"Power": True}}}],
+            [{"name": "params", "value": b"not json"}],
+            [{"name": "config", "value": b'{"broken": "a"b"}'}],
+        ],
+        ids=["none", "empty", "valid", "decoded", "no object", "another property"],
+    )
+    def test_nothing_is_wrong_otherwise(self, properties: list | None) -> None:
+        """Valid params, absent params and other properties are no fault."""
+        assert params_fault(properties) is None
+
+    def test_a_pop_beside_the_fault_is_not_quoted(self) -> None:
+        """The text around the fault is given without the PoP that sits in it."""
+        spoiled = b'{"Local Control": {"POP": "abcd1234"}, "Light": {"Name": "a"b"}}'
+
+        fault = params_fault([{"name": "params", "value": spoiled}])
+
+        assert fault is not None
+        assert "abcd1234" not in fault
+        assert REDACTED in fault
+
+
+class TestWithoutPop:
+    """What a device sent, as it may be written to a log."""
+
+    def test_a_pop_in_decoded_params_is_blanked(self) -> None:
+        """Neo params arrive decoded: the PoP goes, everything else stays."""
+        properties = [
+            {"name": "config", "value": {"info": {"name": "Light"}}},
+            {
+                "name": "params",
+                "value": {
+                    "Light": {"Power": True, "Brightness": 80},
+                    "Local Control": {"POP": "abcd1234", "Type": 1},
+                },
+            },
+        ]
+
+        assert without_pop(properties) == [
+            {"name": "config", "value": {"info": {"name": "Light"}}},
+            {
+                "name": "params",
+                "value": {
+                    "Light": {"Power": True, "Brightness": 80},
+                    "Local Control": {"POP": REDACTED, "Type": 1},
+                },
+            },
+        ]
+        # What was handed in is still what the device sent.
+        assert "abcd1234" in str(properties)
+
+    def test_a_pop_in_json_text_is_blanked(self) -> None:
+        """Classic params arrive as JSON bytes, and are searched as text."""
+        sent = b'{"Light": {"Power": true}, "Local Control": {"POP":"abcd1234"}}'
+
+        logged = without_pop([{"name": "params", "value": sent}])
+
+        assert logged == [
+            {
+                "name": "params",
+                "value": '{"Light": {"Power": true}, '
+                f'"Local Control": {{"POP":"{REDACTED}"}}}}',
+            }
+        ]
+
+    def test_a_pop_in_text_that_is_not_json_is_blanked(self) -> None:
+        """Params spoiled by an unescaped quote give their PoP away no more."""
+        spoiled = '{"Local Control": {"POP": "abcd1234"}, "Light": {"Name": "a"b"}}'
+
+        logged = without_pop(spoiled)
+
+        assert "abcd1234" not in logged
+        assert logged.endswith('"Light": {"Name": "a"b"}}')
+
+    @pytest.mark.parametrize("value", [None, 3, 2.5, True])
+    def test_what_holds_no_text_is_left_alone(self, value: object) -> None:
+        """Only mappings, lists and text can carry a PoP."""
+        assert without_pop(value) is value
 
 
 class TestFirmwareVersion:

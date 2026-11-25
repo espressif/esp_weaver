@@ -180,7 +180,7 @@
       },
       "pop_input": {
         "title": "输入设备所有权凭证（PoP）",
-        "description": "您可以在 ESP RainMaker App 的设备 **Node Info** 页面中查看 PoP，并在此输入。",
+        "description": "您可以在 ESP RainMaker Apps 的节点详情页查看 PoP，并在此输入。",
         "data": {
           "custom_pop": "PoP",
           "action": "操作"
@@ -705,7 +705,7 @@
       "description": "profile `{filename}` 存放在 `{directory}` 中，ESP-Weaver 升级时会替换该目录。\n\n请将 profile 移至 Home Assistant 配置目录中的 `{custom_dir}`，然后执行 `esp_weaver.reload` 动作。升级时会保留该目录中的 profile。"
     },
     "profile_update": {
-      "title": "{label} 有可用的产品更新",
+      "title": "{product_label} 有可用的产品更新",
       "fix_flow": {
         "step": {
           "confirm": {

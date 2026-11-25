@@ -133,6 +133,21 @@ class TestPropertyManagerSetParams:
         _, values = mock_client.set_property_values.call_args.args
         assert json.loads(values[0]) == {"Outlet": {"Power": True}}
 
+    async def test_text_outside_ascii_goes_as_itself(
+        self,
+        mock_hass: MagicMock,
+        mock_registry: MagicMock,
+        mock_client: MagicMock,
+    ) -> None:
+        r"""Firmware does not undo ``\uXXXX``, so it must never be sent one."""
+        mock_registry.get_client.return_value = mock_client
+        manager = PropertyManager(mock_registry)
+
+        await manager.set_params("node123", {"客厅灯": {"Mode": "睡眠"}})
+
+        _, values = mock_client.set_property_values.call_args.args
+        assert values[0] == '{"客厅灯": {"Mode": "睡眠"}}'
+
     async def test_echoes_the_write_back(
         self,
         mock_hass: MagicMock,

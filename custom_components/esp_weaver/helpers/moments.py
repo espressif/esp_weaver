@@ -48,7 +48,15 @@ def parse_datetime(value: Any) -> datetime | None:
             _report(value, "datetime")
             return None
     if isinstance(value, str) and (parsed := dt_util.parse_datetime(value)) is not None:
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=_local_zone())
+        instant = parsed if parsed.tzinfo else parsed.replace(tzinfo=_local_zone())
+        try:
+            # Home Assistant stores instants in UTC; one at the edge of the
+            # date range (0001-01-01, an unset clock) has no UTC form.
+            instant.astimezone(UTC)
+        except OverflowError:
+            _report(value, "datetime")
+            return None
+        return instant
     _report(value, "datetime")
     return None
 

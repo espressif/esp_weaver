@@ -24,6 +24,7 @@ from .iot.parsers.property_parser import (
     firmware_version_from_config,
     firmware_version_from_properties,
     get_raw_params,
+    params_fault,
 )
 
 if TYPE_CHECKING:
@@ -72,6 +73,8 @@ class LocalPoller:
         """Bind to one node."""
         self._api = api
         self._node_id = node_id
+        # Whether the last read came back as JSON that could not be parsed.
+        self._params_spoiled = False
 
     async def is_reachable(self) -> bool:
         """A local node is reachable while its session is up."""
@@ -106,9 +109,23 @@ class LocalPoller:
 
         params = get_raw_params(properties)
         if not params:
-            _LOGGER.debug("No params read back from local device %s", self._node_id)
+            if fault := params_fault(properties):
+                # Warn once: the fault stays until the offending value changes.
+                if not self._params_spoiled:
+                    self._params_spoiled = True
+                    _LOGGER.warning(
+                        "Device %s sent parameters that are not valid JSON "
+                        "(%s), so its entities keep the values they had. Its "
+                        "firmware has to escape a double quote or backslash "
+                        "inside a string",
+                        self._node_id,
+                        fault,
+                    )
+            else:
+                _LOGGER.debug("No params read back from local device %s", self._node_id)
             return True
 
+        self._params_spoiled = False
         await self._api.publish_params(self._node_id, params)
         return True
 
