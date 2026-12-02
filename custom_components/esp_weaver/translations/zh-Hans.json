@@ -16,6 +16,7 @@
     "source_repo": "在线",
     "source_repo_following": "pull request {source}",
     "mismatch_model": "设备型号缺失，或与所选产品不一致。",
+    "mismatch_sdk": "所选产品没有适用于此设备固件的 profile。",
     "threshold_high_title": "{device}：{sensor} 过高",
     "threshold_high_message": "{sensor} 当前为 {value}{unit}，高于你设置的上限 {threshold}{unit}。",
     "threshold_low_title": "{device}：{sensor} 过低",
@@ -567,6 +568,9 @@
     "button": {
       "factory_reset": {
         "name": "恢复出厂"
+      },
+      "network_reset": {
+        "name": "网络重置"
       },
       "reboot": {
         "name": "重启"

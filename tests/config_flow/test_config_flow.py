@@ -6,6 +6,7 @@
 
 import asyncio
 from collections.abc import Generator
+import copy
 import json
 import logging
 from pathlib import Path
@@ -32,6 +33,7 @@ from custom_components.esp_weaver.const import (
     CONF_CUSTOM_POP,
     CONF_IDENTITY_ADVERTISED,
     CONF_NODE_ID,
+    CONF_PROTOCOL,
     CONF_SECURITY_VERSION,
 )
 from custom_components.esp_weaver.data import domain_data
@@ -105,14 +107,20 @@ from custom_components.esp_weaver.flows.const import (
     STEP_USER,
     STEP_WIFI_CONFIG,
 )
+from custom_components.esp_weaver.flows.flow import ESPWeaverConfigFlow
 from custom_components.esp_weaver.flows.profile_choice import markdown_literal
 from custom_components.esp_weaver.helpers.translations import COMMON_CATEGORY
 from custom_components.esp_weaver.identity import DOMAIN
 from custom_components.esp_weaver.iot.cloud import CloudDeviceInfo
 from custom_components.esp_weaver.iot.discovered_device import DiscoveredDevice
+from custom_components.esp_weaver.iot.parsers.neo_node import classic_node_config
 from custom_components.esp_weaver.iot.specs.keys import (
     CONNECTION_MODE_CLOUD,
     CONNECTION_MODE_LOCAL,
+)
+from custom_components.esp_weaver.iot.specs.protocols import (
+    PROTOCOL_CLASSIC,
+    PROTOCOL_NEO,
 )
 from custom_components.esp_weaver.profiles import (
     OPTION_PROFILE,
@@ -132,6 +140,8 @@ from custom_components.esp_weaver.profiles.loader import (
 )
 from custom_components.esp_weaver.profiles.mirror import CatalogError
 from custom_components.esp_weaver.profiles.product import (
+    GROUP_CLASSIC,
+    GROUP_NEO,
     SOURCE_BUILTIN,
     SOURCE_LOCAL,
     SOURCE_ORDER,
@@ -139,6 +149,7 @@ from custom_components.esp_weaver.profiles.product import (
 )
 from custom_components.esp_weaver.profiles.schema import (
     MODEL_GENERIC,
+    parse_profile,
     parse_profile_document,
 )
 from custom_components.esp_weaver.profiles.selection import update_issue_id
@@ -152,12 +163,16 @@ from tests.conftest import (
     TEST_PORT,
 )
 from tests.github_fake import COMMIT, product_doc, serve_ref
+from tests.iot.neo_fake import NEO_SWITCH, NEO_SWITCH_PARAMS
 
 # The dropdown offers copies, not ids: the key names the shipped file itself.
 SWITCH_PRODUCT = "espressif/switch"
-SWITCH_KEY = f"{SOURCE_BUILTIN}:espressif/switch.yaml"
-LIGHTBULB_KEY = f"{SOURCE_BUILTIN}:espressif/lightbulb.yaml"
-LIGHT_KEY = f"{SOURCE_BUILTIN}:espressif/light.yaml"
+SWITCH_KEY = f"{SOURCE_BUILTIN}:espressif/classic/switch.yaml"
+LIGHTBULB_KEY = f"{SOURCE_BUILTIN}:espressif/classic/lightbulb.yaml"
+LIGHT_KEY = f"{SOURCE_BUILTIN}:espressif/classic/light.yaml"
+# The switch product's edition for RainMaker Neo devices: one line of the list
+# with the classic edition, and the one a Neo device is bound to.
+SWITCH_NEO_KEY = f"{SOURCE_BUILTIN}:espressif/neo/switch.yaml"
 NODE_KEY = f"{SOURCE_BUILTIN}:{NODE_PRODUCT_LOCATION}"
 
 # What a switch reports about itself: one device, its one parameter, and the
@@ -244,9 +259,41 @@ def _profile(
 
 def _write_profile(config_dir: Path, name: str, text: str) -> None:
     """Drop a profile file where the loader reads the user's own."""
-    custom_dir = config_dir / CUSTOM_PROFILE_DIR
-    custom_dir.mkdir(exist_ok=True)
-    (custom_dir / name).write_text(text, encoding="utf-8")
+    path = config_dir / CUSTOM_PROFILE_DIR / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+# A product with a file for each RainMaker SDK, as a vendor's folder holds it:
+# one id, two files, told apart by the directory alone.
+PLUG_PRODUCT = "acme/plug"
+
+
+def _plug_key(directory: str) -> str:
+    """Return the key of acme's plug as filed in a directory, "" for the vendor's."""
+    return f"local:acme/{directory}/plug.yaml" if directory else "local:acme/plug.yaml"
+
+
+def _write_plug(config_dir: Path, *directories: str) -> dict[str, str]:
+    """Write acme's plug into each directory; return each file's hash.
+
+    The files differ in what they call the entity, so that the hash a device
+    is bound to says which file it was held against.
+    """
+    hashes: dict[str, str] = {}
+    for directory in directories:
+        text = _profile(
+            product="plug",
+            label="Plug",
+            model=MODEL_GENERIC,
+            device_type="esp.device.switch",
+            entity_name=f"Power {directory or 'either'}",
+        )
+        key = _plug_key(directory)
+        _write_profile(config_dir, key.removeprefix("local:"), text)
+        hashes[directory] = parse_profile(text, key).hash
+    assert len(set(hashes.values())) == len(hashes)
+    return hashes
 
 
 def _advertised(
@@ -496,6 +543,7 @@ def security() -> Generator[MagicMock]:
     ) as manager_class:
         manager = manager_class.return_value
         manager.ask_device_security = AsyncMock(return_value=0)
+        manager.pop_required = MagicMock(return_value=True)
         manager.test_pop_connection = AsyncMock(return_value=True)
         yield manager
 
@@ -816,7 +864,10 @@ class TestFollowingARepositoryRef:
         """The vendor reads the same refusal the pull request shows."""
         serve_ref(
             aioclient_mock,
-            error="vendors/acme/plug.yaml: label 'Padded ' starts or ends with whitespace",
+            error=(
+                "vendors/acme/classic/plug.yaml: label 'Padded ' starts or ends "
+                "with whitespace"
+            ),
         )
 
         result = await _configure(
@@ -1017,6 +1068,30 @@ class TestChoosingTheProduct:
         # A product held in one place is not marked, whatever the others do.
         assert "Lightbulb-*" in offered
 
+    async def test_a_changed_copy_of_one_edition_is_offered_beside_the_product(
+        self, hass: HomeAssistant, own_config_dir: Path
+    ) -> None:
+        """The product's line holds two editions; a version of either is a choice."""
+        products, _ = scan_builtin(SOURCE_BUILTIN)
+        neo = next(
+            p for p in products if p.id == SWITCH_PRODUCT and p.group == GROUP_NEO
+        )
+        assert neo.content is not None
+        _write_profile(
+            own_config_dir,
+            "espressif/neo/switch.yaml",
+            yaml.safe_dump({**neo.content, "product_label": "My switch"}),
+        )
+
+        result = await _configure(
+            hass, await _at_vendor(hass), {FIELD_VENDOR: "espressif"}
+        )
+
+        offered = _lines(result)
+        assert "My switch-*  [custom file]" in offered
+        assert "Switch-*  [built-in]" in offered
+        assert "Lightbulb-*" in offered
+
     async def test_one_source_for_the_whole_vendor_is_not_repeated(
         self, hass: HomeAssistant
     ) -> None:
@@ -1166,8 +1241,8 @@ class TestChoosingTheProduct:
             label="Acme Bulb",
             source=SOURCE_REPO,
             hash="0123456789abcdef",
-            location="vendors/acme/bulb.yaml",
-            url="https://example.invalid/vendors/acme/bulb.yaml",
+            location="vendors/acme/classic/bulb.yaml",
+            url="https://example.invalid/vendors/acme/classic/bulb.yaml",
         )
 
         async def _online(hass: HomeAssistant) -> tuple[list, str]:
@@ -1571,6 +1646,36 @@ class TestDeviceSetup:
         # Called by its line in the list, the one name the user has seen.
         assert result["description_placeholders"] == {"device_name": "Switch-*-1"}
 
+    async def test_sec1_firmware_built_without_a_pop_is_not_asked_for_one(
+        self,
+        hass: HomeAssistant,
+        discovered: AsyncMock,
+        security: MagicMock,
+        node: MagicMock,
+    ) -> None:
+        """The device says `no_pop`: there is no code to type, and none is stored."""
+        discovered.return_value = [_advertised()]
+        security.ask_device_security.return_value = 1
+        security.pop_required.return_value = False
+
+        result = await _select(hass, await _at_device_list(hass))
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["data"][CONF_SECURITY_VERSION] == 1
+        assert CONF_CUSTOM_POP not in result["data"]
+
+    async def test_sec2_is_asked_for_its_pop_whatever_the_device_says(
+        self, hass: HomeAssistant, discovered: AsyncMock, security: MagicMock
+    ) -> None:
+        """SRP6a has no session without the PoP; `no_pop` there is not believed."""
+        discovered.return_value = [_advertised()]
+        security.ask_device_security.return_value = 2
+        security.pop_required.return_value = False
+
+        result = await _select(hass, await _at_device_list(hass))
+
+        assert result["step_id"] == STEP_POP_INPUT
+
     async def test_a_silent_secured_device_is_asked_for_its_pop_by_its_line(
         self, hass: HomeAssistant, discovered: AsyncMock, security: MagicMock
     ) -> None:
@@ -1788,8 +1893,376 @@ class TestPopInput:
         assert result["data"][CONF_CUSTOM_POP] == TEST_POP
         assert result["data"][CONF_SECURITY_VERSION] == 1
         security.test_pop_connection.assert_awaited_once_with(
-            TEST_HOST, TEST_POP, TEST_PORT
+            TEST_HOST, TEST_POP, TEST_PORT, PROTOCOL_CLASSIC
         )
+
+
+class TestNeoDevice:
+    """A RainMaker Neo node is set up through the same steps as a classic one."""
+
+    @pytest.fixture
+    def neo_node(self) -> Generator[MagicMock]:
+        """The Neo switch on the other end of the local read."""
+        with patch(
+            "custom_components.esp_weaver.iot.client.node_reader.RMakerNeoClient"
+        ) as client_class:
+            client = client_class.return_value
+            client.connect = AsyncMock(return_value=True)
+            # As the Neo client hands them over: parsed, in the classic shape.
+            client.get_property_values = AsyncMock(
+                return_value=[
+                    {"name": "config", "value": classic_node_config(NEO_SWITCH)},
+                    {"name": "params", "value": NEO_SWITCH_PARAMS},
+                ]
+            )
+            client.disconnect = AsyncMock()
+            yield client_class
+
+    @pytest.fixture
+    def neo_device(self, discovered: AsyncMock, security: MagicMock) -> None:
+        """One Neo node on the network: no model in its record, a PoP to give."""
+        discovered.return_value = [
+            DiscoveredDevice(
+                ip=TEST_HOST,
+                node_id=TEST_NODE_ID,
+                port=TEST_PORT,
+                protocol=PROTOCOL_NEO,
+            )
+        ]
+        security.ask_device_security.return_value = 1
+
+    async def test_it_is_listed_and_asked_about_on_its_own_endpoints(
+        self, hass: HomeAssistant, neo_device: None, security: MagicMock
+    ) -> None:
+        """Neo advertises no model, so it is listed as older firmware is."""
+        result = await _at_device_list(hass)
+
+        assert _options(result) == {TEST_NODE_ID: "Other device-1"}
+        security.ask_device_security.assert_awaited_with(
+            TEST_HOST, TEST_PORT, PROTOCOL_NEO
+        )
+
+    async def test_the_entry_remembers_the_protocol(
+        self,
+        hass: HomeAssistant,
+        neo_device: None,
+        security: MagicMock,
+        neo_node: MagicMock,
+        node: MagicMock,
+    ) -> None:
+        """Every later connection is told which endpoints the node answers on."""
+        result = await _select(hass, await _at_device_list(hass))
+        assert result["step_id"] == STEP_POP_INPUT
+
+        result = await _configure(hass, result, {CONF_CUSTOM_POP: TEST_POP})
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["data"]["protocol"] == "neo"
+        assert result["data"][CONF_CUSTOM_POP] == TEST_POP
+        assert result["data"][CONF_SECURITY_VERSION] == 1
+        assert result["data"][CONF_NODE_ID] == TEST_NODE_ID
+        # Unjudged by model, as any device whose record names none.
+        assert result["data"][CONF_IDENTITY_ADVERTISED] is False
+        security.test_pop_connection.assert_awaited_once_with(
+            TEST_HOST, TEST_POP, TEST_PORT, PROTOCOL_NEO
+        )
+        # Read with the Neo client, and with no other.
+        neo_node.assert_called_once()
+        assert neo_node.call_args.kwargs["pop"] == TEST_POP
+        node.connect.assert_not_awaited()
+        assert result["options"][OPTION_PROFILE]["id"] == SWITCH_PRODUCT
+
+    @pytest.fixture
+    def neo_plug(
+        self, own_config_dir: Path, discovered: AsyncMock, security: MagicMock
+    ) -> None:
+        """Acme's Neo plug, model N1, and an open Neo node that advertises that model."""
+        _write_profile(
+            own_config_dir,
+            _plug_key(GROUP_NEO).removeprefix("local:"),
+            _profile(
+                product="plug",
+                label="Plug",
+                model="N1",
+                device_type="esp.device.switch",
+            ),
+        )
+        discovered.return_value = [
+            DiscoveredDevice(
+                ip=TEST_HOST,
+                node_id=TEST_NODE_ID,
+                port=TEST_PORT,
+                protocol=PROTOCOL_NEO,
+                model="N1",
+            )
+        ]
+
+    async def test_a_model_it_advertises_lists_it_under_its_product(
+        self, hass: HomeAssistant, neo_plug: None
+    ) -> None:
+        """The record is read the same under either service."""
+        result = await _at_device_list(hass, "acme", _plug_key(GROUP_NEO))
+
+        assert _options(result) == {TEST_NODE_ID: "Plug-N1-1"}
+
+    async def test_a_model_it_advertises_is_one_it_is_held_to(
+        self, hass: HomeAssistant, neo_plug: None, neo_node: MagicMock
+    ) -> None:
+        """As a classic device is: the node read reports another model, and is stopped."""
+        assert NEO_SWITCH["config"]["info"]["model"] != "N1"
+
+        result = await _select(
+            hass, await _at_device_list(hass, "acme", _plug_key(GROUP_NEO))
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == STEP_DEVICE_MISMATCH
+
+    async def test_a_model_it_advertises_and_reports_binds_it(
+        self, hass: HomeAssistant, neo_plug: None, neo_node: MagicMock
+    ) -> None:
+        """The entry records that the model was advertised, so a rebind judges it too."""
+        config = copy.deepcopy(NEO_SWITCH)
+        config["config"]["info"]["model"] = "N1"
+        neo_node.return_value.get_property_values.return_value = [
+            {"name": "config", "value": classic_node_config(config)},
+            {"name": "params", "value": NEO_SWITCH_PARAMS},
+        ]
+
+        result = await _select(
+            hass, await _at_device_list(hass, "acme", _plug_key(GROUP_NEO))
+        )
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["data"]["protocol"] == "neo"
+        assert result["data"][CONF_IDENTITY_ADVERTISED] is True
+        assert result["options"][OPTION_PROFILE]["id"] == PLUG_PRODUCT
+
+    @pytest.fixture
+    def both_kinds(self, discovered: AsyncMock, security: MagicMock) -> None:
+        """A classic switch and a Neo switch on the network, both open."""
+        discovered.return_value = [
+            _advertised("classic1", "10.0.0.1", name=None),
+            DiscoveredDevice(
+                ip="10.0.0.2", node_id="neo1", port=TEST_PORT, protocol=PROTOCOL_NEO
+            ),
+        ]
+
+    def test_an_sdk_known_before_any_product_is_picked_settles_nothing(self) -> None:
+        """With no product picked there is no file to choose between."""
+        flow = ESPWeaverConfigFlow()
+        flow._sdk = PROTOCOL_NEO.key
+
+        flow._settle_edition()
+
+        assert flow._chosen is None
+
+    async def test_the_product_is_listed_once_for_both_sdks(
+        self, hass: HomeAssistant
+    ) -> None:
+        """One Switch to pick: its two editions are not the user's to choose between."""
+        result = await _configure(
+            hass, await _at_vendor(hass), {FIELD_VENDOR: "espressif"}
+        )
+
+        lines = _lines(result)
+        assert lines.count("Switch-*") == 1
+        assert not [line for line in lines if "Neo" in line]
+        # The 35 device types and the test node's product, not twice that.
+        assert len(lines) == 36
+
+    @pytest.mark.parametrize("key", [SWITCH_KEY, SWITCH_NEO_KEY])
+    async def test_devices_of_both_sdks_are_listed_and_not_told_apart(
+        self, hass: HomeAssistant, both_kinds: None, key: str
+    ) -> None:
+        """Both are looked for; which SDK a device is built on is the flow's to know.
+
+        No line says "Neo". Either edition's key names the same line of the
+        product list.
+        """
+        result = await _at_device_list(hass, key=key)
+
+        assert _options(result) == {
+            "classic1": "Switch-*-1",
+            "neo1": "Other device-1",
+        }
+
+    @pytest.mark.parametrize(
+        ("picked", "directory", "protocol"),
+        [("classic1", GROUP_CLASSIC, None), ("neo1", GROUP_NEO, "neo")],
+        ids=["classic", "neo"],
+    )
+    async def test_the_device_picked_decides_the_file_it_is_bound_to(
+        self,
+        hass: HomeAssistant,
+        own_config_dir: Path,
+        both_kinds: None,
+        neo_node: MagicMock,
+        node: MagicMock,
+        picked: str,
+        directory: str,
+        protocol: str | None,
+    ) -> None:
+        """The SDK noted for the device at discovery picks the file it is held against.
+
+        One product, one id; the file under ``classic/`` for the RainMaker
+        device and the one under ``neo/`` for the RainMaker Neo device.
+        """
+        hashes = _write_plug(own_config_dir, GROUP_CLASSIC, GROUP_NEO)
+        result = await _at_device_list(hass, "acme", _plug_key(GROUP_CLASSIC))
+        assert _options(result) == {"classic1": "Plug-*-1", "neo1": "Other device-1"}
+
+        result = await _select(hass, result, picked)
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["options"][OPTION_PROFILE]["id"] == PLUG_PRODUCT
+        assert result["options"][OPTION_PROFILE]["hash"] == hashes[directory]
+        assert result["data"].get("protocol") == protocol
+
+    @pytest.mark.parametrize(
+        ("directories", "picked", "bound"),
+        [
+            # One file for both, as a vendor not sorting by SDK keeps it.
+            (("",), "classic1", ""),
+            (("",), "neo1", ""),
+            # A directory for one SDK only: the other falls back on the
+            # vendor's own.
+            (("", GROUP_NEO), "classic1", ""),
+            (("", GROUP_NEO), "neo1", GROUP_NEO),
+            (("", GROUP_CLASSIC), "classic1", GROUP_CLASSIC),
+            (("", GROUP_CLASSIC), "neo1", ""),
+            # Both directories and a file beside them: the directory wins.
+            (("", GROUP_CLASSIC, GROUP_NEO), "classic1", GROUP_CLASSIC),
+            (("", GROUP_CLASSIC, GROUP_NEO), "neo1", GROUP_NEO),
+        ],
+    )
+    async def test_the_sdks_directory_is_looked_in_first_then_the_vendors(
+        self,
+        hass: HomeAssistant,
+        own_config_dir: Path,
+        both_kinds: None,
+        neo_node: MagicMock,
+        node: MagicMock,
+        directories: tuple[str, ...],
+        picked: str,
+        bound: str,
+    ) -> None:
+        """A vendor may sort its files by SDK, keep them together, or both."""
+        hashes = _write_plug(own_config_dir, *directories)
+        result = await _pick(hass, await _at_vendor(hass), "acme", "Plug-*")
+        assert list(_options(result)) == ["classic1", "neo1"]
+
+        result = await _select(hass, result, picked)
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["options"][OPTION_PROFILE]["hash"] == hashes[bound]
+
+    async def test_every_file_of_the_product_is_fetched_when_it_is_picked(
+        self, hass: HomeAssistant, own_config_dir: Path, both_kinds: None
+    ) -> None:
+        """Which device will be picked is not known yet, so all of them are in hand."""
+        _write_plug(own_config_dir, "", GROUP_CLASSIC, GROUP_NEO)
+        fetched: list[str] = []
+
+        async def _fetch(hass: HomeAssistant, candidate: Any) -> Any:
+            fetched.append(candidate.location)
+            return candidate
+
+        with patch(
+            "custom_components.esp_weaver.flows.profile_choice.async_fetch_content",
+            _fetch,
+        ):
+            await _pick(hass, await _at_vendor(hass), "acme", "Plug-*")
+
+        assert sorted(fetched) == [
+            "acme/classic/plug.yaml",
+            "acme/neo/plug.yaml",
+            "acme/plug.yaml",
+        ]
+
+    async def test_another_device_picked_after_going_back_gets_its_own_file(
+        self,
+        hass: HomeAssistant,
+        own_config_dir: Path,
+        both_kinds: None,
+        security: MagicMock,
+        neo_node: MagicMock,
+        node: MagicMock,
+    ) -> None:
+        """The file follows the device picked last, not the one picked first."""
+
+        async def _asked(host: str, port: int, protocol: Any) -> int:
+            return 1 if protocol is PROTOCOL_NEO else 0
+
+        security.ask_device_security.side_effect = _asked
+        hashes = _write_plug(own_config_dir, GROUP_CLASSIC, GROUP_NEO)
+        result = await _at_device_list(hass, "acme", _plug_key(GROUP_NEO))
+        result = await _select(hass, result, "neo1")
+        assert result["step_id"] == STEP_POP_INPUT
+
+        result = await _configure(hass, result, {FIELD_ACTION: NAV_ACTION_BACK})
+        assert result["step_id"] == STEP_DEVICE_SETUP
+        result = await _select(hass, result, "classic1")
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["options"][OPTION_PROFILE]["hash"] == hashes[GROUP_CLASSIC]
+        assert "protocol" not in result["data"]
+
+    @pytest.mark.parametrize(
+        ("file", "listed"),
+        [("acme/classic/bulb.yaml", "classic1"), ("acme/neo/bulb.yaml", "neo1")],
+        ids=["classic-only", "neo-only"],
+    )
+    async def test_a_product_written_for_one_sdk_lists_its_devices_alone(
+        self,
+        hass: HomeAssistant,
+        own_config_dir: Path,
+        both_kinds: None,
+        file: str,
+        listed: str,
+    ) -> None:
+        """A product with no edition for a device's SDK has nothing to hold it against."""
+        _write_profile(own_config_dir, file, _profile(model=MODEL_GENERIC))
+
+        result = await _at_device_list(hass, "acme", f"local:{file}")
+
+        assert list(_options(result)) == [listed]
+
+    async def test_a_product_with_no_edition_for_any_device_found_ends_the_flow(
+        self, hass: HomeAssistant, own_config_dir: Path, neo_device: None
+    ) -> None:
+        """Devices were there; the product is written for the other SDK."""
+        _write_profile(
+            own_config_dir, "acme/classic/bulb.yaml", _profile(model=MODEL_GENERIC)
+        )
+
+        result = await _at_local(hass, "acme", "local:acme/classic/bulb.yaml")
+
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == ABORT_NO_FITTING_DEVICES
+        assert result["description_placeholders"]["found"] == "1"
+
+    async def test_a_product_filed_under_neither_set_lists_both(
+        self, hass: HomeAssistant, own_config_dir: Path, both_kinds: None
+    ) -> None:
+        """A profile of the user's own says nothing of the SDK, and is for either."""
+        _write_profile(own_config_dir, "bulb.yaml", _profile(model=MODEL_GENERIC))
+
+        result = await _at_device_list(hass, "acme", "local:bulb.yaml")
+
+        assert _options(result) == {
+            "classic1": "Bulb-*-1",
+            "neo1": "Other device-1",
+        }
+
+    async def test_a_classic_entry_is_written_as_it_always_was(
+        self, hass: HomeAssistant, one_device: None, node: MagicMock
+    ) -> None:
+        """No key is added to the entries of devices that are not Neo."""
+        result = await _select(hass, await _at_device_list(hass))
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert "protocol" not in result["data"]
 
 
 class TestReadingTheNode:
@@ -3185,6 +3658,128 @@ class TestOptionsFlow:
         assert binding.id == "espressif/switch"
         store = await async_get_store(hass)
         assert store.get(binding.id, binding.hash) is not None
+
+    def _as_neo(self, hass: HomeAssistant, entry: MockConfigEntry) -> None:
+        """Make the entry a RainMaker Neo device's, as the config flow writes one."""
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_PROTOCOL: PROTOCOL_NEO.key,
+                CONF_IDENTITY_ADVERTISED: False,
+            },
+        )
+
+    @pytest.mark.parametrize("neo", [False, True], ids=["classic", "neo"])
+    async def test_the_product_is_listed_once_whatever_the_devices_sdk(
+        self,
+        hass: HomeAssistant,
+        entry: MockConfigEntry,
+        reported: MagicMock,
+        neo: bool,
+    ) -> None:
+        """The same list for either device: one line a product, no edition named."""
+        if neo:
+            self._as_neo(hass, entry)
+
+        lines = _lines(await self._at_products(hass, entry))
+
+        assert lines.count("Switch-*") == 1
+        assert not [line for line in lines if "Neo" in line]
+        assert len(lines) == 36
+
+    @pytest.mark.parametrize(
+        ("neo", "picked", "bound"),
+        [
+            (False, GROUP_CLASSIC, GROUP_CLASSIC),
+            (False, GROUP_NEO, GROUP_CLASSIC),
+            (True, GROUP_CLASSIC, GROUP_NEO),
+            (True, GROUP_NEO, GROUP_NEO),
+        ],
+    )
+    async def test_a_rebind_takes_the_file_for_the_devices_sdk(
+        self,
+        hass: HomeAssistant,
+        entry: MockConfigEntry,
+        reported: MagicMock,
+        own_config_dir: Path,
+        neo: bool,
+        picked: str,
+        bound: str,
+    ) -> None:
+        """The entry says which SDK the device is; the product picked gives its file."""
+        hashes = _write_plug(own_config_dir, GROUP_CLASSIC, GROUP_NEO)
+        key = _plug_key(picked)
+        if neo:
+            self._as_neo(hass, entry)
+            reported.get_reported_config.return_value = (
+                classic_node_config(NEO_SWITCH),
+                NEO_SWITCH_PARAMS,
+            )
+
+        result = await self._answer(
+            hass, await self._at_products(hass, entry), {FIELD_PROFILE: key}
+        )
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert entry.options[OPTION_PROFILE]["id"] == PLUG_PRODUCT
+        assert entry.options[OPTION_PROFILE]["hash"] == hashes[bound]
+
+    @pytest.mark.parametrize(
+        ("neo", "file"),
+        [(True, "acme/classic/bulb.yaml"), (False, "acme/neo/bulb.yaml")],
+        ids=["neo-device-classic-product", "classic-device-neo-product"],
+    )
+    async def test_a_product_with_no_edition_for_the_devices_sdk_is_not_offered(
+        self,
+        hass: HomeAssistant,
+        entry: MockConfigEntry,
+        reported: MagicMock,
+        own_config_dir: Path,
+        neo: bool,
+        file: str,
+    ) -> None:
+        """Neither the product nor, having no other, its vendor is on the lists."""
+        _write_profile(own_config_dir, file, _profile(model=MODEL_GENERIC))
+        if neo:
+            self._as_neo(hass, entry)
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+
+        assert _lines(result) == ["Espressif"]
+        result = await self._answer(hass, result, {FIELD_VENDOR: "acme"})
+        assert result["step_id"] == STEP_INIT
+        assert result["errors"] == {"base": ERROR_VENDOR_UNKNOWN}
+
+    @pytest.mark.parametrize(
+        ("neo", "file"),
+        [(True, "acme/classic/bulb.yaml"), (False, "acme/neo/bulb.yaml")],
+        ids=["neo-device-classic-product", "classic-device-neo-product"],
+    )
+    async def test_a_product_with_no_edition_for_the_devices_sdk_cannot_be_bound(
+        self,
+        hass: HomeAssistant,
+        entry: MockConfigEntry,
+        reported: MagicMock,
+        own_config_dir: Path,
+        neo: bool,
+        file: str,
+    ) -> None:
+        """A product named outright, past the list, is refused and the reason given."""
+        _write_profile(own_config_dir, file, _profile(model=MODEL_GENERIC))
+        if neo:
+            self._as_neo(hass, entry)
+
+        result = await self._answer(
+            hass, await self._at_products(hass, entry), {FIELD_PROFILE: f"local:{file}"}
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == STEP_DEVICE_MISMATCH
+        reason = result["description_placeholders"]["reason"]
+        assert "no profile for the firmware" in reason
+        assert "Neo" not in reason
+        assert entry.options[OPTION_PROFILE]["id"] == SWITCH_PRODUCT
 
     @pytest.mark.parametrize(
         "config",

@@ -25,6 +25,7 @@ from ..specs.device_specs import (
     TCP_KEEPIDLE,
     TCP_KEEPINTVL,
 )
+from ..specs.protocols import PROTOCOL_CLASSIC, LocalProtocol
 from .client_utils import (
     convert_values_to_esp_format,
     parse_property_count_response,
@@ -41,6 +42,10 @@ MessageSource = local_ctrl.MessageSource
 
 class ESPLocalCtrlClient:
     """ESP Local Control client for communicating with ESP devices."""
+
+    # Which endpoints the handshake is carried out on. A subclass that speaks
+    # another protocol over the same transport and security names its own.
+    protocol: LocalProtocol = PROTOCOL_CLASSIC
 
     def __init__(
         self,
@@ -124,18 +129,23 @@ class ESPLocalCtrlClient:
             return False
 
         self.security_ctx = await local_ctrl.build_security(
-            self.transport, self.security_mode, self.pop or ""
+            self.transport,
+            self.security_mode,
+            self.pop or "",
+            version_endpoint=self.protocol.version_endpoint,
+            version_block=self.protocol.version_key,
         )
         if not self.security_ctx:
             _LOGGER.error("Failed to create security context")
             return False
 
-        if not await local_ctrl.establish_session(self.transport, self.security_ctx):
+        if not await local_ctrl.establish_session(
+            self.transport, self.security_ctx, self.protocol.session_endpoint
+        ):
             _LOGGER.error("Failed to establish session with device")
             return False
 
-        # Reset connection state after handshake
-        self.transport.reset_connection()
+        self._hand_over_transport(self.transport)
 
         self.session_established = True
         self._connection_error = False
@@ -152,6 +162,13 @@ class ESPLocalCtrlClient:
             self.port,
         )
         return True
+
+    def _hand_over_transport(self, transport: "Transport") -> None:
+        """Ready the transport for use after the handshake.
+
+        The listener reads the socket as a stream from here on.
+        """
+        transport.reset_connection()
 
     @property
     def has_session(self) -> bool:
@@ -312,8 +329,11 @@ class ESPLocalCtrlClient:
         if self.transport:
             # The connection may already be gone; closing it a second time is
             # not an error worth hearing about during teardown.
+            # Closed off the event loop: closing waits for a request in
+            # flight, which holds the transport's lock.
+            transport = self.transport
             with contextlib.suppress(OSError, RuntimeError):
-                self.transport.close()
+                await asyncio.get_running_loop().run_in_executor(None, transport.close)
             await asyncio.sleep(SESSION_CLEANUP_DELAY)
 
             self.transport = None

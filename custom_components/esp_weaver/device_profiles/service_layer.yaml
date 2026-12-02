@@ -46,6 +46,11 @@ services:
       # sensor would only hang a constant 0 in HA. Setting the clock of an
       # offline device is an operations action with no HA entity domain; use a
       # service call to write the parameter directly when needed.
+      # RainMaker Neo has the parameter under
+      # CONFIG_ESP_RMAKER_NEO_TIME_CURRENT_TIME_PARAM, as an int64 that reports
+      # the clock reading after a write. It has no entity there either, for
+      # the second reason; the data type below is the classic SDK's and, with
+      # no entity, is not held against a Neo node.
       - platform: none
         name: "Device Time"
         key: device_time
@@ -89,6 +94,7 @@ services:
             properties: [read, write]
       # Deliberately no device_class: as above, clearing Wi-Fi credentials is
       # not a restart (the device drops off the network and needs provisioning).
+      # This is the name classic RainMaker gives the parameter.
       - platform: button
         name: "Wi-Fi Reset"
         key: wifi_reset
@@ -97,6 +103,18 @@ services:
           press:
             param: "Wi-Fi-Reset"
             type: esp.param.wifi-reset
+            data_type: bool
+            properties: [read, write]
+      # The same action under the name RainMaker Neo gives the parameter. A
+      # device reports one of the two names, so it gets one of the two buttons.
+      - platform: button
+        name: "Network Reset"
+        key: network_reset
+        entity_category: config
+        attributes:
+          press:
+            param: "Network-Reset"
+            type: esp.param.network-reset
             data_type: bool
             properties: [read, write]
 
@@ -172,6 +190,9 @@ services:
   # ---------------------------------------------------------------------------
   # Local control  ESP_RMAKER_SERVICE_LOCAL_CONTROL
   #   Local discovery / provisioning credentials; internal service, no HA entity.
+  #   RainMaker Neo adds a read-only string "Username"
+  #   (esp.param.local_control_username) when the security version is 2. It is
+  #   not listed: a parameter no profile declares gets no entity.
   # ---------------------------------------------------------------------------
   - type: esp.service.local_control
     entities:

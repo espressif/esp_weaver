@@ -414,6 +414,10 @@ class ESPWeaverCompositeEntity(ESPWeaverBindingEntity):
         value = self._values.get(attribute)
         return None if value is None else cast(value)
 
+    def _write_payload(self, values: dict[str, Any]) -> dict[str, Any]:
+        """Build the one write that carries ``values``, as the profile converts them."""
+        return self._binding.commands(values)
+
     async def _apply(self, values: dict[str, Any]) -> None:
         """Send one combined write and adopt it without waiting for the echo.
 
@@ -424,7 +428,7 @@ class ESPWeaverCompositeEntity(ESPWeaverBindingEntity):
         Raises:
             HomeAssistantError: If the device can take none of it.
         """
-        payload = self._binding.commands(values)
+        payload = self._write_payload(values)
         writable = {
             attribute: value
             for attribute, value in values.items()

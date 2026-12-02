@@ -32,7 +32,9 @@ def _pair(tmp_path: Path, repository: dict[str, str], shipped: dict[str, str]):
     ):
         (tmp_path / directory).mkdir(parents=True)
         for name, text in files.items():
-            (tmp_path / directory / name).write_text(text, encoding="utf-8")
+            path = tmp_path / directory / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
     return (
         "--repository",
         str(tmp_path / "repository"),
@@ -104,6 +106,22 @@ class TestTheCheck:
 
         assert result.returncode == 0
 
+    def test_the_sets_are_compared_file_for_file(self, tmp_path: Path) -> None:
+        """A file under ``classic/`` is not the file of that name under ``neo/``."""
+        result = _run(
+            *_pair(
+                tmp_path,
+                {"classic/a.yaml": "x\n", "neo/a.yaml": "n\n", "neo/b.yaml": "b\n"},
+                {"classic/a.yaml": "x\n", "neo/a.yaml": "x\n", "a.yaml": "x\n"},
+            )
+        )
+
+        assert result.returncode == 1
+        assert "neo/a.yaml: differs" in result.stdout
+        assert "neo/b.yaml: in the repository only" in result.stdout
+        assert "a.yaml: shipped only" in result.stdout
+        assert "classic/a.yaml" not in result.stdout
+
 
 class TestTheSync:
     """``--sync`` makes the shipped copy an exact copy."""
@@ -123,4 +141,23 @@ class TestTheSync:
         assert (shipped / "a.yaml").read_text() == "x\n"
         assert (shipped / "new.yaml").read_text() == "n\n"
         assert not (shipped / "old.yaml").exists()
+        assert _run(*args).returncode == 0
+
+    def test_sync_lays_the_sets_out_as_the_repository_does(
+        self, tmp_path: Path
+    ) -> None:
+        """A shipped copy from before the sets is moved into them."""
+        args = _pair(
+            tmp_path,
+            {"classic/a.yaml": "x\n", "neo/a.yaml": "n\n"},
+            {"a.yaml": "x\n"},
+        )
+
+        result = _run(*args, "--sync")
+
+        assert result.returncode == 0
+        shipped = tmp_path / "shipped"
+        assert (shipped / "classic" / "a.yaml").read_text() == "x\n"
+        assert (shipped / "neo" / "a.yaml").read_text() == "n\n"
+        assert not (shipped / "a.yaml").exists()
         assert _run(*args).returncode == 0

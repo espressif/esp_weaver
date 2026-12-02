@@ -34,6 +34,9 @@ class ESPConfigEntryData(TypedDict, total=False):
     rainmaker_region: Literal["global", "china"]
     # Local only: whether the mDNS record carried the device's identity.
     identity_advertised: bool
+    # Local only: the local control protocol the device speaks. Absent means
+    # classic, which is what every entry made before Neo was supported is.
+    protocol: Literal["classic", "neo"]
 
 
 __all__ = [

@@ -4,6 +4,8 @@
 
 """Tests for profile schema validation, the shipped products and the catalog."""
 
+from collections import Counter
+import itertools
 from pathlib import Path
 import subprocess
 from typing import Any
@@ -21,6 +23,7 @@ from custom_components.esp_weaver.profiles.catalog import (
     async_get_catalog,
     async_refresh_catalog,
 )
+from custom_components.esp_weaver.profiles.index import neo_id_problem
 from custom_components.esp_weaver.profiles.loader import (
     BUILTIN_VENDOR,
     CUSTOM_PROFILE_DIR,
@@ -32,6 +35,9 @@ from custom_components.esp_weaver.profiles.loader import (
     scan_local,
 )
 from custom_components.esp_weaver.profiles.product import (
+    GROUP_CLASSIC,
+    GROUP_NEO,
+    PROFILE_GROUPS,
     SOURCE_BUILTIN,
     SOURCE_LOCAL,
     ProductCandidate,
@@ -51,6 +57,7 @@ from custom_components.esp_weaver.profiles.schema import (
     validate_service_layer,
 )
 from tests.conftest import shipped_registry
+from tests.profiles.neo_names import NEO_PARAM_IDS, NEO_RENAMED_PRODUCTS
 
 
 def _shipped_profiles() -> list[str]:
@@ -70,13 +77,14 @@ def _shipped_profiles() -> list[str]:
 
 
 # Every profile the repository ships, as git sees it: the service layer and the
-# products under espressif/.
+# products under espressif/classic/ and espressif/neo/.
 ALL_PROFILE_FILES = _shipped_profiles()
 
 # The device types Espressif ships a product for: the 19 standard RainMaker
-# devices with defined entities and the 16 esp_weaver extensions, one product
-# each. ``esp.device.other`` and ``esp.device.thread-br`` have no entities and
-# are deliberately not products users can select. A node of several types
+# devices with defined entities and the 16 esp_weaver extensions. Each has two
+# products, one for classic RainMaker devices and one for RainMaker Neo
+# devices. ``esp.device.other`` and ``esp.device.thread-br`` have no entities
+# and are deliberately not products users can select. A node of several types
 # needs a profile declaring exactly those, which no shipped product does.
 STANDARD_TYPES = [
     "esp.device.switch",
@@ -121,10 +129,9 @@ SHIPPED_TYPES = [*STANDARD_TYPES, *EXTENDED_TYPES]
 
 
 def _product_for(device_type: str) -> str:
-    """Return the id of the shipped product for a device type."""
-    return (
-        f"{BUILTIN_VENDOR}/{device_type.removeprefix('esp.device.').replace('-', '_')}"
-    )
+    """Return the id of the shipped product for a device type, in either set."""
+    name = device_type.removeprefix("esp.device.").replace("-", "_")
+    return f"{BUILTIN_VENDOR}/{name}"
 
 
 SHIPPED_PRODUCTS = {_product_for(t) for t in SHIPPED_TYPES}
@@ -549,6 +556,12 @@ class TestSchema:
         doc["devices"][0]["entities"][0]["attributes"]["state"]["data_type"] = "array"
         validate_profile(doc, "ok.yaml")
 
+    def test_the_64_bit_integer_is_accepted(self) -> None:
+        """RainMaker Neo reports ``int64``, so a profile may state it."""
+        doc = _minimal_profile("esp.device.x")
+        doc["devices"][0]["entities"][0]["attributes"]["state"]["data_type"] = "int64"
+        validate_profile(doc, "ok.yaml")
+
     def test_a_device_type_may_declare_no_entities(self) -> None:
         """``entities: []`` records a type whose parameters are all unmapped."""
         doc = _minimal_profile("esp.device.x")
@@ -758,6 +771,8 @@ class TestShippedProducts:
 
         assert problems == []
         assert {p.id for p in products} == SHIPPED_PRODUCTS
+        # One file for each RainMaker SDK, under the one id.
+        assert Counter(p.id for p in products) == dict.fromkeys(SHIPPED_PRODUCTS, 2)
         assert set(ALL_PROFILE_FILES) == {
             SERVICE_LAYER_FILE,
             *(p.location for p in products),
@@ -799,20 +814,128 @@ class TestShippedProducts:
             assert candidate.content is not None
             assert candidate.content["services"] == [], candidate.id
 
-    def test_the_shipped_products_cover_the_standard_and_extended_types(self) -> None:
-        """19 useful standard devices and 16 esp_weaver extensions, as documented."""
+    @pytest.mark.parametrize("group", sorted(PROFILE_GROUPS))
+    def test_the_shipped_products_cover_the_standard_and_extended_types(
+        self, group: str
+    ) -> None:
+        """19 useful standard devices and 16 esp_weaver extensions, in either set."""
         products, _ = scan_builtin(SOURCE_BUILTIN)
 
         declared = [
             block["type"]
             for candidate in products
-            if candidate.content is not None
+            if candidate.content is not None and candidate.group == group
             for block in candidate.content["devices"]
         ]
         assert len(declared) == 35
         assert sorted(declared) == sorted(SHIPPED_TYPES)
-        # One mapping per type across the shipped profiles.
+        # One mapping per type across the shipped profiles of a set.
         assert len(set(declared)) == len(declared)
+
+    def test_every_shipped_file_is_filed_under_one_set(self) -> None:
+        """The directory alone says which SDK a file is for."""
+        products, _ = scan_builtin(SOURCE_BUILTIN)
+
+        for candidate in products:
+            assert candidate.group in PROFILE_GROUPS, candidate.location
+            assert candidate.location == (
+                f"{BUILTIN_VENDOR}/{candidate.group}/{candidate.product}.yaml"
+            )
+
+    def test_a_products_two_files_carry_one_name(self) -> None:
+        """One product to the user: no "Neo" in an id, a label or a model."""
+        products, _ = scan_builtin(SOURCE_BUILTIN)
+        named = {
+            group: {p.id: (p.name, p.localized_name("zh-Hans")) for p in files}
+            for group, files in itertools.groupby(
+                sorted(products, key=lambda p: p.group), key=lambda p: p.group
+            )
+        }
+
+        assert named[GROUP_NEO] == named[GROUP_CLASSIC]
+        for candidate in products:
+            assert "neo" not in candidate.id.lower()
+            assert "neo" not in candidate.name.lower()
+            assert "Neo" not in candidate.localized_name("zh-Hans")
+        # Within a set, no two products read the same.
+        names = [name for name, _ in named[GROUP_CLASSIC].values()]
+        assert len(set(names)) == len(names)
+
+    def test_the_two_sets_differ_only_where_the_sdks_do(self) -> None:
+        """The light's mode range, the fan's speed range, and the ids Neo shortens."""
+        products, _ = scan_builtin(SOURCE_BUILTIN)
+        hashes: dict[str, dict[str, str]] = {}
+        for candidate in products:
+            hashes.setdefault(candidate.id, {})[candidate.group] = candidate.hash
+
+        differ = {
+            product_id
+            for product_id, by_group in hashes.items()
+            if by_group[GROUP_CLASSIC] != by_group[GROUP_NEO]
+        }
+        assert differ == {
+            f"{BUILTIN_VENDOR}/{name}"
+            for name in {"fan", "light", "lightbulb"} | NEO_RENAMED_PRODUCTS
+        }
+
+    def test_a_shortened_id_is_all_a_neo_file_changes(self) -> None:
+        """With the classic names put back, a renamed Neo file is the classic one."""
+        products, _ = scan_builtin(SOURCE_BUILTIN)
+        content = {(p.product, p.group): p.content for p in products}
+        classic_name = {neo: classic for classic, neo in NEO_PARAM_IDS.items()}
+        assert len(classic_name) == len(NEO_PARAM_IDS)
+
+        def renamed(node: Any) -> Any:
+            if isinstance(node, dict):
+                return {
+                    key: classic_name.get(value, value)
+                    if key == "param"
+                    else renamed(value)
+                    for key, value in node.items()
+                }
+            if isinstance(node, list):
+                return [renamed(item) for item in node]
+            return node
+
+        for product in sorted(NEO_RENAMED_PRODUCTS):
+            neo = content[product, GROUP_NEO]
+            assert renamed(neo) != neo, product
+            assert renamed(neo) == content[product, GROUP_CLASSIC], product
+
+    def test_every_id_a_neo_file_names_is_one_neo_firmware_can_have(self) -> None:
+        """Neo's SDK refuses an id over 15 bytes or with a dot in it.
+
+        An entity that reads such a parameter would be created on no device.
+        """
+        products, _ = scan_builtin(SOURCE_BUILTIN)
+
+        def params(blocks: Any) -> list[str]:
+            return [
+                attribute.param
+                for block in blocks
+                for entity in block.entities
+                for attribute in (
+                    *entity.attributes.values(),
+                    *entity.extra_attributes.values(),
+                )
+            ]
+
+        named = 0
+        for candidate in products:
+            if candidate.group != GROUP_NEO:
+                continue
+            assert candidate.content is not None
+            devices, services = profile_blocks(candidate.content, candidate.location)
+            for param in params([*devices, *services]):
+                named += 1
+                assert neo_id_problem(param) is None, (candidate.location, param)
+        assert named > 100
+        # The classic names that are over the limit are the ones renamed, and
+        # one that is not: the fourth zone alarm is named like the other three.
+        for classic, neo in NEO_PARAM_IDS.items():
+            assert neo_id_problem(neo) is None, neo
+            if classic != "CO Alarm State":
+                assert neo_id_problem(classic) is not None, classic
 
     def test_every_shipped_product_has_the_whole_service_layer(self) -> None:
         """Services come from the layer, the same ten for every product."""
@@ -824,10 +947,12 @@ class TestShippedProducts:
     def test_every_shipped_product_is_one_type_named_for_the_user(self) -> None:
         """A user whose device is one thing picks that one thing."""
         products, _ = scan_builtin(SOURCE_BUILTIN)
-        by_id = {p.id: p for p in products}
+        filed = {(p.id, p.group): p for p in products}
 
-        for device_type in SHIPPED_TYPES:
-            candidate = by_id[_product_for(device_type)]
+        for device_type, group in itertools.product(
+            SHIPPED_TYPES, sorted(PROFILE_GROUPS)
+        ):
+            candidate = filed[_product_for(device_type), group]
             assert candidate.content is not None
             assert [b["type"] for b in candidate.content["devices"]] == [device_type]
             # Named for the user, not by type: "Light", not "esp.device.light".
@@ -1162,9 +1287,10 @@ class TestCatalogAndRepairs:
         catalog = await async_get_catalog(hass)
 
         copies = catalog.by_id("espressif/switch")
-        assert [(c.source, c.label) for c in copies] == [
-            (SOURCE_LOCAL, "My switch"),
-            (SOURCE_BUILTIN, switch.label),
+        assert [(c.source, c.label, c.group) for c in copies] == [
+            (SOURCE_LOCAL, "My switch", ""),
+            (SOURCE_BUILTIN, switch.label, GROUP_CLASSIC),
+            (SOURCE_BUILTIN, switch.label, GROUP_NEO),
         ]
 
     async def test_an_unusable_profile_raises_a_repair(

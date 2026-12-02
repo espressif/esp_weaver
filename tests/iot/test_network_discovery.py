@@ -18,6 +18,7 @@ from custom_components.esp_weaver.iot.discovery.network import (
     DISCOVERY_THROTTLE_INTERVAL,
     DISCOVERY_TIMEOUT,
     MDNS_SERVICE_TYPE,
+    MDNS_SERVICE_TYPES,
     BaseMDNSListener,
     ESPDeviceListener,
     GlobalMDNSListener,
@@ -28,6 +29,10 @@ from custom_components.esp_weaver.iot.discovery.network import (
     ipv4_of,
 )
 from custom_components.esp_weaver.iot.specs.device_specs import DEFAULT_PORT
+from custom_components.esp_weaver.iot.specs.protocols import (
+    PROTOCOL_CLASSIC,
+    PROTOCOL_NEO,
+)
 from tests.fakes import FakeHost
 
 
@@ -306,7 +311,7 @@ class TestESPDeviceListener:
         listener = ESPDeviceListener(mock_host)
         listener.devices = [_found("node123")]
 
-        await listener._async_handle_removal("node123")
+        await listener._async_handle_removal(_found("node123"))
 
         assert listener.devices == []
 
@@ -315,7 +320,7 @@ class TestESPDeviceListener:
         listener = ESPDeviceListener(mock_host)
 
         # Should not raise
-        await listener._async_handle_removal("unknown")
+        await listener._async_handle_removal(_found("unknown"))
 
         assert len(listener.devices) == 0
 
@@ -328,6 +333,7 @@ class TestGlobalMDNSListener:
         """Create mock API instance."""
         api = MagicMock()
         api.register_device = AsyncMock()
+        api.protocol_of.return_value = PROTOCOL_CLASSIC
         return api
 
     def test_init(self, mock_host: FakeHost, mock_api: MagicMock) -> None:
@@ -882,3 +888,254 @@ class TestESPDeviceListenerThrottling:
 
         # Throttled: the entry is neither duplicated nor brought up to date.
         assert listener.devices == [_found("node123", port=8080, device_name="Device")]
+
+
+def _announced(properties: dict[bytes, bytes | None], port: int = 8080) -> MagicMock:
+    """Return a resolved service as zeroconf would hand it over."""
+    info = MagicMock()
+    info.addresses = [socket.inet_aton("192.168.1.100")]
+    info.port = port
+    info.properties = properties
+    info.async_request = AsyncMock(return_value=True)
+    return info
+
+
+async def _hear(
+    listener: BaseMDNSListener, mdns_type: str, info: MagicMock, node_id: str = "node"
+) -> MagicMock:
+    """Feed one announcement through the listener; return the info class used."""
+    with (
+        patch.object(listener.host, "zeroconf", new_callable=AsyncMock),
+        patch(
+            "custom_components.esp_weaver.iot.discovery.network.AsyncServiceInfo",
+            return_value=info,
+        ) as service_info,
+    ):
+        await listener._async_handle_service_change(
+            mdns_type, f"{node_id}.{mdns_type}", "added"
+        )
+    return service_info
+
+
+class TestNeoDiscovery:
+    """A RainMaker Neo node is told from a classic one by its mDNS service."""
+
+    def test_both_services_are_browsed_for(self) -> None:
+        """The classic one first, as it always was, and Neo's beside it."""
+        assert MDNS_SERVICE_TYPES == (
+            "_esp_local_ctrl._tcp.local.",
+            "_esp_rmaker_ctrl._tcp.local.",
+        )
+
+    async def test_one_browser_listens_for_both(self, mock_host: FakeHost) -> None:
+        """Setting a device up does not ask the user which kind it is."""
+        listener = MagicMock()
+        listener.discovered_event = asyncio.Event()
+        listener.devices = []
+
+        with (
+            patch(
+                "custom_components.esp_weaver.iot.discovery.network.ESPDeviceListener",
+                return_value=listener,
+            ),
+            patch(
+                "custom_components.esp_weaver.iot.discovery.network.ServiceBrowser"
+            ) as browser,
+            patch(
+                "custom_components.esp_weaver.iot.discovery.network.DISCOVERY_TIMEOUT",
+                0.01,
+            ),
+        ):
+            await async_discover_devices(mock_host)
+
+        assert browser.call_args.args[1] == list(MDNS_SERVICE_TYPES)
+
+    async def test_a_classic_announcement_is_a_classic_device(
+        self, mock_host: FakeHost
+    ) -> None:
+        """Nothing changes for the devices found before Neo was known of."""
+        listener = ESPDeviceListener(mock_host)
+
+        await _hear(
+            listener,
+            PROTOCOL_CLASSIC.mdns_type,
+            _announced({b"node_id": b"node", b"model": b"led_light"}),
+        )
+
+        assert listener.devices == [
+            _found("node", port=8080, model="led_light", protocol=PROTOCOL_CLASSIC)
+        ]
+
+    async def test_a_neo_announcement_is_a_neo_device(
+        self, mock_host: FakeHost
+    ) -> None:
+        """The node id and the capabilities are all a Neo node advertises."""
+        listener = ESPDeviceListener(mock_host)
+
+        service_info = await _hear(
+            listener,
+            PROTOCOL_NEO.mdns_type,
+            _announced({b"node_id": b"node", b"cap": b"local_ctrl,ch_resp"}),
+        )
+
+        assert listener.devices == [_found("node", port=8080, protocol=PROTOCOL_NEO)]
+        # Resolved under the type it was announced as.
+        service_info.assert_called_once_with(
+            "_esp_rmaker_ctrl._tcp.local.", "node._esp_rmaker_ctrl._tcp.local."
+        )
+
+    async def test_the_service_type_is_matched_whatever_its_case(
+        self, mock_host: FakeHost
+    ) -> None:
+        """DNS names compare without case, and a responder may echo its own."""
+        listener = ESPDeviceListener(mock_host)
+
+        await _hear(
+            listener,
+            "_ESP_RMAKER_CTRL._tcp.local.",
+            _announced({b"node_id": b"node", b"cap": b"local_ctrl"}),
+        )
+
+        assert listener.devices[0].protocol is PROTOCOL_NEO
+
+    @pytest.mark.parametrize(
+        ("capabilities", "listed"),
+        [
+            (b"local_ctrl", True),
+            (b"ch_resp, local_ctrl", True),
+            (b"ch_resp", False),
+            # Close is not the capability: a name that merely contains it.
+            (b"no_local_ctrl", False),
+            # Nothing said about capabilities: the version endpoint will tell.
+            (None, True),
+            (b"", True),
+        ],
+    )
+    async def test_a_node_is_listed_only_if_it_serves_local_control(
+        self, mock_host: FakeHost, capabilities: bytes | None, listed: bool
+    ) -> None:
+        """Challenge-response alone answers no read and no write."""
+        listener = ESPDeviceListener(mock_host)
+        properties: dict[bytes, bytes | None] = {b"node_id": b"node"}
+        if capabilities is not None:
+            properties[b"cap"] = capabilities
+
+        await _hear(listener, PROTOCOL_NEO.mdns_type, _announced(properties))
+
+        assert bool(listener.devices) is listed
+
+    async def test_a_cap_record_means_nothing_on_a_classic_service(
+        self, mock_host: FakeHost
+    ) -> None:
+        """Only Neo shares one service between features."""
+        listener = ESPDeviceListener(mock_host)
+
+        await _hear(
+            listener,
+            PROTOCOL_CLASSIC.mdns_type,
+            _announced({b"node_id": b"node", b"cap": b"ch_resp"}),
+        )
+
+        assert len(listener.devices) == 1
+
+    @pytest.mark.parametrize("neo_first", [True, False])
+    async def test_a_node_under_both_services_is_a_neo_node(
+        self, mock_host: FakeHost, neo_first: bool
+    ) -> None:
+        """One node id is one row, and which it is does not hang on what came first.
+
+        The second announcement comes at once, inside the time a service
+        repeating itself is ignored for.
+        """
+        listener = ESPDeviceListener(mock_host)
+        heard = [
+            _found("node", port=8080, protocol=PROTOCOL_CLASSIC),
+            _found("node", port=8081, protocol=PROTOCOL_NEO),
+        ]
+
+        for device in reversed(heard) if neo_first else heard:
+            await listener._async_process_service(device, "added")
+
+        assert listener.devices == [_found("node", port=8081, protocol=PROTOCOL_NEO)]
+
+    async def test_the_other_service_going_takes_nothing_with_it(
+        self, mock_host: FakeHost
+    ) -> None:
+        """Only the service a node is listed under can take it off the list."""
+        listener = ESPDeviceListener(mock_host)
+        neo = _found("node", port=8081, protocol=PROTOCOL_NEO)
+        await listener._async_process_service(neo, "added")
+
+        await listener._async_process_service(
+            _found("node", port=8080, protocol=PROTOCOL_CLASSIC), "removed"
+        )
+        assert listener.devices == [neo]
+
+        await listener._async_process_service(neo, "removed")
+        assert listener.devices == []
+
+    async def test_a_neo_node_that_advertises_a_model_is_listed_with_it(
+        self, mock_host: FakeHost
+    ) -> None:
+        """The ``model`` record is read under either service, the same way."""
+        listener = ESPDeviceListener(mock_host)
+
+        await _hear(
+            listener,
+            PROTOCOL_NEO.mdns_type,
+            _announced({b"node_id": b"node", b"cap": b"local_ctrl", b"model": b"N1"}),
+        )
+
+        assert listener.devices == [
+            _found("node", port=8080, model="N1", protocol=PROTOCOL_NEO)
+        ]
+
+
+class TestGlobalMDNSListenerAcrossProtocols:
+    """A device set up is followed under the service it was set up from."""
+
+    @pytest.fixture
+    def api(self) -> MagicMock:
+        """An API with one node, not connected at the moment."""
+        api = MagicMock()
+        api.register_device = AsyncMock()
+        api.registry.get_client.return_value = None
+        api.is_cloud_device.return_value = False
+        return api
+
+    @pytest.mark.parametrize(
+        ("set_up_as", "announced_as", "followed"),
+        [
+            (PROTOCOL_CLASSIC, PROTOCOL_CLASSIC, True),
+            (PROTOCOL_NEO, PROTOCOL_NEO, True),
+            (PROTOCOL_CLASSIC, PROTOCOL_NEO, False),
+            (PROTOCOL_NEO, PROTOCOL_CLASSIC, False),
+        ],
+        ids=["classic", "neo", "classic-hears-neo", "neo-hears-classic"],
+    )
+    async def test_only_its_own_service_moves_a_device(
+        self,
+        mock_host: FakeHost,
+        api: MagicMock,
+        set_up_as: Any,
+        announced_as: Any,
+        followed: bool,
+    ) -> None:
+        """The other service's port is not where this device's session is."""
+        mock_host.configured = {"node"}
+        api.protocol_of.return_value = set_up_as
+        listener = GlobalMDNSListener(mock_host, api=api)
+
+        await _hear(
+            listener,
+            announced_as.mdns_type,
+            _announced({b"node_id": b"node", b"cap": b"local_ctrl"}, port=8081),
+        )
+
+        if followed:
+            api.register_device.assert_awaited_once_with("node", "192.168.1.100", 8081)
+            assert mock_host.addresses == [("node", "192.168.1.100", 8081)]
+        else:
+            api.register_device.assert_not_called()
+            assert mock_host.addresses == []
+        api.protocol_of.assert_called_with("node")

@@ -5,9 +5,9 @@
 """Reads product profiles off disk: the ones shipped, and the vendor's own.
 
 The integration's ``device_profiles/`` holds the service layer and Espressif's
-products; vendors' go anywhere under ``<config>/esp_weaver/``. Each file is one
-product, offered as one choice, and names its own vendor and product; where it
-sits says nothing.
+products; vendors' go anywhere under ``<config>/esp_weaver/``. Each file
+names its own vendor and product; where it sits says nothing, except that a
+``classic`` or ``neo`` directory says which RainMaker SDK it is for.
 """
 
 import logging

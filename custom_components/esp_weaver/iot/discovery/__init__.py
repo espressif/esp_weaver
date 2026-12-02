@@ -7,6 +7,7 @@
 from .network import (
     DEVICE_SERVICE_TYPE,
     MDNS_SERVICE_TYPE,
+    MDNS_SERVICE_TYPES,
     PROTO,
     SERVICE_INFO_TIMEOUT_MS,
     ESPDeviceListener,
@@ -18,6 +19,7 @@ from .network import (
 __all__ = [
     "DEVICE_SERVICE_TYPE",
     "MDNS_SERVICE_TYPE",
+    "MDNS_SERVICE_TYPES",
     "PROTO",
     "SERVICE_INFO_TIMEOUT_MS",
     "ESPDeviceListener",

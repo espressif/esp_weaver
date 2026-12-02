@@ -11,7 +11,7 @@ from homeassistant.const import Platform
 
 from .entity import ATTR_STATE, ESPWeaverPoweredEntity
 from .helpers.discovery import binding_platform_setup
-from .profiles import EntityBinding
+from .profiles import INTEGER_DATA_TYPES, EntityBinding, ParamBinding
 
 # Writes are HTTP requests the ESP32 takes best one at a time.
 PARALLEL_UPDATES: Final = 1
@@ -54,6 +54,48 @@ class ESPWeaverFan(ESPWeaverPoweredEntity, FanEntity):
         steps = int(high) - max(int(low), 1) + 1
         if steps > 0:
             self._attr_speed_count = steps
+
+    def _speeds_above_zero(self) -> tuple[ParamBinding, int, int] | None:
+        """Return the speed parameter and its range, if the range leaves zero out.
+
+        ``scale`` would read the lowest speed of a 1-5 device as 0 %, which a
+        write never reaches, so its speeds are placed as a range from zero would.
+        """
+        speed = self._binding.attributes.get(ATTR_PERCENTAGE)
+        span = speed.span if speed else None
+        if (
+            speed is None
+            or span is None
+            or speed.spec.data_type not in INTEGER_DATA_TYPES
+        ):
+            return None
+        low, high = int(span[0]), int(span[1])
+        return (speed, low, high) if 0 < low <= high else None
+
+    def _read(self, attribute: str, reported: dict[str, Any]) -> Any:
+        """Return an attribute's value from a report, the speed counted from zero."""
+        speeds = self._speeds_above_zero() if attribute == ATTR_PERCENTAGE else None
+        if speeds is None:
+            return super()._read(attribute, reported)
+        speed, _, high = speeds
+        raw = reported.get(speed.param)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            return None
+        return min(max(round(raw * 100 / high), 0), 100)
+
+    def _write_payload(self, values: dict[str, Any]) -> dict[str, Any]:
+        """Build a write, the speed counted from zero and kept within the device's range."""
+        payload = super()._write_payload(values)
+        speeds = self._speeds_above_zero()
+        percentage = values.get(ATTR_PERCENTAGE)
+        if speeds is not None and percentage is not None:
+            speed, low, high = speeds
+            params = payload.get(speed.device_name, {})
+            if speed.param in params:
+                params[speed.param] = min(
+                    max(round(percentage * high / 100), low), high
+                )
+        return payload
 
     @property
     def percentage(self) -> int | None:

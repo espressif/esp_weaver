@@ -141,12 +141,12 @@ devices:
 添加设备时，在选择连接方式之前先问「要添加什么设备？」：先选厂商，再选该厂商的产品。您
 知道自己买的是什么，不必先连上设备。两步合起来列出四个来源中找到的**每一份**文件：
 
-| 来源 | 位置 | 说明 |
-|------|------|------|
-| 内置 | `custom_components/esp_weaver/device_profiles/espressif/` | 随集成安装，始终可用。它是仓库 `vendors/espressif/` 在打包时的一份拷贝；两处相同时每个乐鑫产品只有一行 |
-| 您的文件夹 | `<配置目录>/esp_weaver/` | 自己放的文件 |
-| 缓存 | `.storage/esp_weaver.profiles` | 某台设备绑定时留存的内容副本，可能比它来源的文件旧；列表中明确标为「缓存」 |
-| 仓库 | GitHub 上的 [`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles)，经 HTTPS 读取 | 本地副本存于 `.storage/esp_weaver.repository`，分两层。索引层（每个产品一条，几百字节）在弹出列表时拉取并更新到索引所列；文件按产品下载：选中哪个产品才下载那一个文件，副本里已经持有且哈希与索引一致时连这一个也不拉。已持有的产品只在刷新时索引显示其哈希变了才重下一次——这也是绑定它的设备收到更新提示的来源。每个下载都校验格式与哈希。无法联网时按上次同步的副本列出，列表顶部会说明；下载过一次的产品离线永远可选，从没下载过的仓库产品离线选中会报 `profile_fetch_failed` |
+| 来源 | 列表中的标注 | 位置 | 说明 |
+|------|------------|------|------|
+| 内置 | 「内置」 | `custom_components/esp_weaver/device_profiles/espressif/`（`classic/` 与 `neo/`） | 随集成安装，始终可用。它是仓库 `vendors/espressif/` 在打包时的一份拷贝；两处相同时每个乐鑫产品只有一行 |
+| 您的文件夹 | 「自定义文件」 | `<配置目录>/esp_weaver/` | 自己放的文件 |
+| 缓存 | 「已保存」 | `.storage/esp_weaver.profiles` | 某台设备绑定时留存的内容副本，使设备离线时也能解析；可能比它来源的文件旧 |
+| 仓库 | 「在线」 | GitHub 上的 [`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles)，经 HTTPS 读取 | 本地副本存于 `.storage/esp_weaver.repository`，分两层。索引层（每个产品一条，几百字节）在弹出列表时拉取并更新到索引所列；文件按产品下载：选中哪个产品才下载那一个文件，副本里已经持有且哈希与索引一致时连这一个也不拉。已持有的产品只在刷新时索引显示其哈希变了才重下一次——这也是绑定它的设备收到更新提示的来源。每个下载都校验格式与哈希。无法联网时按上次同步的副本列出，列表顶部会说明；下载过一次的产品离线永远可选，从没下载过的仓库产品离线选中会提示「无法加载所选产品。请检查网络连接，或选择其他产品。」 |
 
 **第一步：厂商。** 一列厂商名，每个有 profile 的厂商一项。文件放在哪里都列在它自己写的
 `vendor` 下。
@@ -218,20 +218,31 @@ event）、多设备、其它——同类产品挨在一起。品类不用在文
 **本地发现只列出该产品的设备。** 固件在 mDNS TXT 记录里广播自己的型号（`model`，即
 `esp_rmaker_node_add_model` 设的值；没设就不带这个字段），集成在握手之前就能读到，据此把
 网络上所有设备筛成所选产品的设备，不必用户自己判断哪台是。（记录里还有 `type`，即
-`esp_rmaker_node_init` 传入的节点类型，目前不使用。）判定规则只有一条，前后两次都用它：
+`esp_rmaker_node_init` 传入的节点类型，目前不使用。）判定看两项，连接前后各判一次：
 
+- **SDK**：两种 RainMaker SDK 对部分参数的上报不同（`Light Mode` 在 ESP RainMaker 上是
+  0-2，在 ESP RainMaker Neo 上是 1-2），而 profile 写的必须与设备上报的完全一致。因此乐鑫
+  内置产品各写两份：`classic/fan.yaml` 用于 ESP RainMaker 设备，`neo/fan.yaml` 用于
+  ESP RainMaker Neo 设备。两份文件是同一个产品（id 同为 `espressif/fan`，名字相同），产品
+  列表里只有一行「风扇-*」，选中它时两份都会下载。设备用的是哪种 SDK，由它广播的
+  mDNS 服务决定：`_esp_local_ctrl._tcp` 或 `_esp_rmaker_ctrl._tcp`。两种设备都会扫描，选中
+  哪台设备，就用该产品中对应其 SDK 的那份文件去核对并绑定：先找该 SDK 目录下的文件，厂商在
+  该目录下没有时，用直接放在厂商目录下的文件（它对两种设备都适用）。您自己的文件同样对两种
+  设备都适用，除非您也按同样的方式把它放在 `classic/` 或 `neo/` 下。只为一种 SDK 写了文件的
+  产品，只列出该 SDK 的设备。
 - **型号**：设备上报的型号必须与产品写的逐字节相同。产品写 `A1` 就只配这个型号，
   这正是同一厂商两款灯（`A1`、`A2`）的区别所在。`"*"` 也是一个普通型号：乐鑫的参考
   profile 写它，对应固件上报 `*` 的设备。
 
-设备类型不参与这条规则。它在连接并读到设备配置之后逐个实体处理：产品声明了而设备没有的
+设备类型不参与这两项判定。它在连接并读到设备配置之后逐个实体处理：产品声明了而设备没有的
 设备类型不会建出任何实体；设备上报了而产品没声明的设备类型，在报告里列为未声明。
 
-列表里每行是产品名加型号加编号——`Light-A1-1`、`Light-A1-2`；不显示 node id、IP
-和安全等级，用户对不上任何实物。
+列表里每行是产品名加型号加编号——`Light-A1-1`、`Light-A1-2`；不显示 node id、IP、
+安全等级和 SDK，用户对不上任何实物。每行对应哪种 SDK 由集成自己记住。
 
-**没有广播 `model` 的旧固件**从记录上分不出是什么，排在其他设备之后，显示为
-`Other device-<n>`，连接后再核对它是什么。网络上没有一台自报为该产品、也没有一台沉默时，流程
+**没有广播 `model` 的固件**（不带 `model` TXT 记录的 ESP RainMaker 或 ESP RainMaker Neo 固件）从记录上
+分不出是什么，排在其他设备之后，显示为 `Other device-<n>`，连接后再核对它是什么。两种 SDK 的规则相同：记录里带了
+`model` 的 Neo 设备同样列在它的产品下，并按该型号核对。网络上没有一台自报为该产品、也没有一台沉默时，流程
 结束并说明找到了几台。
 
 云端设备没有 mDNS 记录，和握手前的本地设备一样，靠的是读到配置以后的那次判断。连上并
@@ -575,7 +586,7 @@ id、语言代码、型号等规则以该文为准，此处不重复。本节往
 | `icon` | 否 | MDI 图标 |
 | `device_class` | 否 | 设备类别 |
 | `state_class` | 否 | 统计类别，影响长期统计 |
-| `unit` | 否 | 单位 |
+| `unit` | 否 | 单位。ESP RainMaker Neo 固件也会在参数上上报 `unit`；`sensor` 的 `state`、`number` 的 `value`，以及 `climate`、`water_heater` 的 `current_temperature` 和 `target_temperature` 所对应的参数如果上报了单位，必须与这里的单位一致，否则不创建实体：`celsius` 即 `°C`，`fahrenheit` 即 `°F`，`kelvin` 即 `K`，`lux` 即 `lx`，`percent` 即 `%`，`kpa` 即 `kPa`，`degrees` 即 `°`，`seconds` 即 `s`，`minutes` 即 `min`，`cubic_meters_per_hour` 即 `m³/h`。`climate`、`water_heater` 不写单位时按 °C。设备没有上报单位，或上报的是其他名称时，不比较 |
 | `display_precision` | 否 | 显示精度，须为不小于 0 的整数 |
 | `entity_category` | 否 | `config` 或 `diagnostic` |
 | `extra_attributes` | 否 | 只读的附加属性 |
@@ -641,10 +652,10 @@ automation:
 
 | 字段 | 必填 | 说明 |
 |------|------|------|
-| `param` | 是 | 设备参数名，**精确匹配** |
+| `param` | 是 | 设备参数名，**精确匹配**。在 ESP RainMaker Neo 上即参数的 id，SDK 限制为最多 15 字节且不含 `.` |
 | `optional` | 否 | 默认 `false`。为 `true` 时，设备未上报该参数也不影响实体生成 |
-| `properties` | 否 | `read`、`write` 或两者。不写则读写属性取设备上报值；写了必须与设备上报的读写标志相同。设备端的存储标志（`time_series`、`simple_ts`、`persist`）不参与比较 |
-| `data_type` | 否 | `bool`、`int`、`float`、`string`、`array`、`object`。不写则取设备上报值；写了必须与设备相同 |
+| `properties` | 否 | `read`、`write`，以及 ESP RainMaker Neo 的 `indexed`，可任意组合。不写则读写属性取设备上报值；写了必须与设备上报的标志相同，只有设备端的存储标志（`time_series`、`simple_ts`、`persist`）不参与比较。RainMaker Neo 固件给参数设了 `indexed` 的，这里必须写 `indexed`；固件没设的，不能写 |
+| `data_type` | 否 | `bool`、`int`、`float`、`string`、`array`、`object`，以及 ESP RainMaker Neo 的 `int64`。不写则取设备上报值；写了必须与设备相同，`int` 和 `int64` 是两种类型 |
 | `bounds` | 否 | `{ min, max, step }`，其中 `min` 与 `max` 必填、`step` 可选。不写则取设备上报值；写了整块必须与设备相同。用于 `number` 的滑块范围、`light` 的色温范围、`climate` / `water_heater` 的目标温度范围，以及 `scale` 换算；只读读数用不到 |
 | `scale` | 否 | `{ to: [下限, 上限] }`，将设备取值线性映射到 Home Assistant 取值。`to` 须为恰好两个数值 |
 | `map` | 否 | 设备取值到 Home Assistant 取值的映射表 |

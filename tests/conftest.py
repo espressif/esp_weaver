@@ -64,7 +64,7 @@ from custom_components.esp_weaver.profiles import (
     options_with_binding,
 )
 from custom_components.esp_weaver.profiles.loader import CUSTOM_PROFILE_DIR
-from custom_components.esp_weaver.profiles.product import SOURCE_BUILTIN
+from custom_components.esp_weaver.profiles.product import GROUP_CLASSIC, SOURCE_BUILTIN
 from custom_components.esp_weaver.profiles.registry import ProfileRegistry
 from custom_components.esp_weaver.profiles.schema import (
     parse_profile_document,
@@ -113,11 +113,14 @@ NODE_PRODUCT_LOCATION = "espressif/test_node.yaml"
 
 
 def _node_product(shipped: list[ProductCandidate], source: str) -> ProductCandidate:
-    """Compose the test node's product from the shipped blocks for its types."""
+    """Compose the test node's product from the shipped blocks for its types.
+
+    From the classic set: the default test node is a classic RainMaker node.
+    """
     blocks = {
         block["type"]: block
         for candidate in shipped
-        if candidate.content is not None
+        if candidate.content is not None and candidate.group == GROUP_CLASSIC
         for block in candidate.content["devices"]
     }
     document = {
@@ -137,12 +140,11 @@ def _node_product(shipped: list[ProductCandidate], source: str) -> ProductCandid
     )
 
 
-def shipped_registry() -> ProfileRegistry:
-    """Return a registry of every shipped block, for tests about the mappings.
+def shipped_registry(group: str = GROUP_CLASSIC) -> ProfileRegistry:
+    """Return a registry of every shipped block of one set, for tests about the mappings.
 
-    No product declares them all; a device is bound to one product. The tests
-    that check the shipped mappings themselves, rather than a binding, resolve
-    against this. Blocking.
+    ``group`` names the set, classic unless said. No product declares every
+    block, so tests of the shipped mappings resolve against this. Blocking.
     """
     products, _ = _SCAN_BUILTIN(SOURCE_BUILTIN)
     registry = ProfileRegistry.for_product(
@@ -150,6 +152,8 @@ def shipped_registry() -> ProfileRegistry:
     )
     for candidate in products:
         if candidate.vendor != profile_loader.BUILTIN_VENDOR:
+            continue
+        if candidate.group != group:
             continue
         assert candidate.content is not None
         devices, services = profile_blocks(candidate.content, candidate.id)

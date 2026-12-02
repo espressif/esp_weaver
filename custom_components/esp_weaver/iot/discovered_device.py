@@ -11,6 +11,7 @@ tracks a device that is already set up.
 from dataclasses import dataclass
 
 from .specs.device_specs import DEFAULT_PORT
+from .specs.protocols import PROTOCOL_CLASSIC, LocalProtocol
 
 
 @dataclass(slots=True)
@@ -21,6 +22,9 @@ class DiscoveredDevice:
     node_id: str
     port: int = DEFAULT_PORT
     device_name: str | None = None
+    # Which local control protocol it speaks, told by the mDNS service it
+    # advertised itself under.
+    protocol: LocalProtocol = PROTOCOL_CLASSIC
     # 0 = no authentication, 1 = PoP, 2 = SRP6a. None until detection has run.
     security_version: int | None = None
     # The proof of possession the user typed, once it has opened a session.

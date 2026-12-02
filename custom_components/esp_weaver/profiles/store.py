@@ -39,6 +39,9 @@ KEY_CONTENT: Final = "content"
 # Where the content was chosen from, so that a binding made from this copy
 # later is told about updates to that source rather than to no source.
 KEY_SOURCE: Final = "source"
+# Which RainMaker SDK's devices the file chosen from was for (``classic``,
+# ``neo``), or nothing for a file for either; see ``product.profile_group``.
+KEY_GROUP: Final = "group"
 KEY_STORED_AT: Final = "stored_at"
 
 _KEY_SEPARATOR: Final = "@"
@@ -116,7 +119,12 @@ class ProfileStore:
         if candidate.content is None:
             raise ValueError(f"{candidate.id} has no content to store")
         key = record_key(candidate.id, candidate.hash)
-        if key in self._products:
+        if (record := self._products.get(key)) is not None:
+            # The same content chosen from a file for the other SDK: the copy
+            # is for either, as the content is.
+            if record.get(KEY_GROUP) not in (None, "", candidate.group):
+                record[KEY_GROUP] = ""
+                await self._save()
             return
         self._products[key] = {
             KEY_ID: candidate.id,
@@ -128,6 +136,7 @@ class ProfileStore:
             KEY_VENDOR_LABELS: candidate.vendor_labels,
             KEY_CONTENT: candidate.content,
             KEY_SOURCE: candidate.watched_source,
+            KEY_GROUP: candidate.group,
             KEY_STORED_AT: datetime.now(UTC).isoformat(),
         }
         await self._save()
@@ -169,6 +178,7 @@ class ProfileStore:
     @staticmethod
     def _candidate(content_hash: str, record: dict[str, Any]) -> ProductCandidate:
         """Rebuild a candidate from a stored record."""
+        group = record.get(KEY_GROUP)
         return ProductCandidate(
             vendor=record[KEY_VENDOR],
             product=record[KEY_PRODUCT],
@@ -182,6 +192,7 @@ class ProfileStore:
             content=cast(dict[str, Any], record[KEY_CONTENT]),
             category=category_of(record[KEY_CONTENT]),
             origin=record.get(KEY_SOURCE, ""),
+            kept_group=group if isinstance(group, str) else "",
         )
 
 

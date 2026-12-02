@@ -62,12 +62,16 @@ SUPPORTED_VERSION: Final[int] = 1
 YAML_SUFFIXES: Final[frozenset[str]] = frozenset({".yaml", ".yml"})
 
 # `array` and `object` appear only on declarations that map to no entity.
+# `int64` is RainMaker Neo's 64-bit integer; classic RainMaker has none.
 DATA_TYPES: Final[frozenset[str]] = frozenset(
-    {"array", "bool", "float", "int", "object", "string"}
+    {"array", "bool", "float", "int", "int64", "object", "string"}
 )
-# A profile states who may read or write a parameter; how the SDK stores it
+# The data types whose values are whole numbers.
+INTEGER_DATA_TYPES: Final[frozenset[str]] = frozenset({"int", "int64"})
+# A profile states who may read or write a parameter, and RainMaker Neo's
+# ``indexed`` flag; all of it must match the device. How the SDK stores a value
 # (``persist``, ``time_series``) is the firmware's business and not declared.
-PARAM_PROPERTIES: Final[frozenset[str]] = frozenset({"read", "write"})
+PARAM_PROPERTIES: Final[frozenset[str]] = frozenset({"read", "write", "indexed"})
 
 
 class ProfileError(Exception):
@@ -404,7 +408,8 @@ PROFILE_SCHEMA: Final = vol.All(
             vol.Required("version"): vol.In({SUPPORTED_VERSION}),
             # Who makes the product and what it is: together the id the file
             # is listed, bound and stored under. Never inferred from where the
-            # file sits, so moving or renaming it changes nothing.
+            # file sits, except that a ``classic`` or ``neo`` directory says
+            # which RainMaker SDK the file is for.
             vol.Required("vendor"): SLUG,
             vol.Required("product"): SLUG,
             # Display forms of the vendor id. Like product labels, these do

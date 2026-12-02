@@ -18,9 +18,10 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import issue_registry as ir
 
-from ..const import CONF_NODE_ID
+from ..const import CONF_NODE_ID, CONF_PROTOCOL
 from ..data import domain_data
 from ..identity import DOMAIN
+from ..iot.specs.protocols import PROTOCOL_CLASSIC, protocol_for_key
 from .catalog import ProfileCatalog
 from .loader import load_service_layer
 from .product import ProductCandidate
@@ -36,12 +37,14 @@ BINDING_ID: Final = "id"
 BINDING_SOURCE: Final = "source"
 BINDING_HASH: Final = "hash"
 
-# The update repair: one per product and source, for every device bound to it.
+# The update repair: one per product, source and SDK, for every device bound
+# to it.
 ISSUE_UPDATE_PREFIX: Final = "profile_update_"
 # What the issue carries for its fix flow.
 ISSUE_DATA_PRODUCT: Final = "product_id"
 ISSUE_DATA_SOURCE: Final = "source"
 ISSUE_DATA_HASH: Final = "hash"
+ISSUE_DATA_SDK: Final = "sdk"
 
 
 class ProfileMissingError(ConfigEntryError):
@@ -154,15 +157,32 @@ class DeviceIdentity:
         )
 
 
-def update_issue_id(product_id: str, source: str) -> str:
-    """Return the id of the repair offering this product's content from this source."""
-    return f"{ISSUE_UPDATE_PREFIX}{source}__{product_id.replace('/', '__')}"
+def entry_sdk(entry: ConfigEntry) -> str:
+    """Return the RainMaker SDK an entry's device is built on: ``classic`` or ``neo``.
+
+    An entry that stores none - made before Neo, or a cloud device - is classic.
+    """
+    return protocol_for_key(entry.data.get(CONF_PROTOCOL)).key
+
+
+def update_issue_id(
+    product_id: str, source: str, sdk: str = PROTOCOL_CLASSIC.key
+) -> str:
+    """Return the id of the repair offering this product's content from this source.
+
+    The id for classic devices is the one every version has used.
+    """
+    issue_id = f"{ISSUE_UPDATE_PREFIX}{source}__{product_id.replace('/', '__')}"
+    return issue_id if sdk == PROTOCOL_CLASSIC.key else f"{issue_id}__{sdk}"
 
 
 def entries_to_update(
-    hass: HomeAssistant, product_id: str, source: str, content_hash: str
+    hass: HomeAssistant, product_id: str, source: str, content_hash: str, sdk: str
 ) -> list[ConfigEntry]:
-    """Return the entries bound to this product from this source and behind it."""
+    """Return the entries bound to this product from this source and behind it.
+
+    Only those whose device is built on ``sdk``.
+    """
     return [
         entry
         for entry in hass.config_entries.async_entries(DOMAIN)
@@ -170,6 +190,7 @@ def entries_to_update(
         and binding.id == product_id
         and binding.source == source
         and binding.hash != content_hash
+        and entry_sdk(entry) == sdk
     ]
 
 
@@ -282,23 +303,25 @@ def async_sync_binding_issues(hass: HomeAssistant, catalog: ProfileCatalog) -> N
     """Raise or withdraw the update repairs, against the current catalog.
 
     One repair per product whose current content differs from what its devices
-    are bound to. Only the source a device was bound from is watched. Nothing
-    here changes a binding; the repair's fix flow does.
+    are bound to. Only the source a device was bound from is watched, and of
+    that source's files for the product, the one for the SDK the device is
+    built on. Nothing here changes a binding; the repair's fix flow does.
     """
     issues = ir.async_get(hass)
 
-    outdated: dict[tuple[str, str], ProductCandidate] = {}
+    outdated: dict[tuple[str, str, str], ProductCandidate] = {}
     for entry in hass.config_entries.async_entries(DOMAIN):
         binding = ProfileBinding.from_entry(entry)
         if binding is None:
             continue
-        copies = [c for c in catalog.by_id(binding.id) if c.source == binding.source]
+        sdk = entry_sdk(entry)
+        copies = catalog.editions(binding.id, binding.source, sdk)
         if copies and all(c.hash != binding.hash for c in copies):
-            outdated[(binding.id, binding.source)] = copies[0]
+            outdated[(binding.id, binding.source, sdk)] = copies[0]
 
     wanted = {
-        update_issue_id(product_id, source): candidate
-        for (product_id, source), candidate in outdated.items()
+        update_issue_id(product_id, source, sdk): (candidate, sdk)
+        for (product_id, source, sdk), candidate in outdated.items()
     }
     for domain, issue_id in list(issues.issues):
         if (
@@ -308,9 +331,9 @@ def async_sync_binding_issues(hass: HomeAssistant, catalog: ProfileCatalog) -> N
         ):
             ir.async_delete_issue(hass, DOMAIN, issue_id)
 
-    for issue_id, candidate in wanted.items():
+    for issue_id, (candidate, sdk) in wanted.items():
         devices = entries_to_update(
-            hass, candidate.id, candidate.source, candidate.hash
+            hass, candidate.id, candidate.source, candidate.hash, sdk
         )
         ir.async_create_issue(
             hass,
@@ -330,6 +353,7 @@ def async_sync_binding_issues(hass: HomeAssistant, catalog: ProfileCatalog) -> N
                 ISSUE_DATA_PRODUCT: candidate.id,
                 ISSUE_DATA_SOURCE: candidate.source,
                 ISSUE_DATA_HASH: candidate.hash,
+                ISSUE_DATA_SDK: sdk,
             },
         )
 

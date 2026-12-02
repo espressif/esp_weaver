@@ -18,15 +18,28 @@ from zeroconf.asyncio import AsyncServiceInfo
 from ..discovered_device import DiscoveredDevice
 from ..host import IotHost
 from ..specs.device_specs import DEFAULT_PORT
+from ..specs.protocols import (
+    LOCAL_PROTOCOLS,
+    NEO_CAPABILITY_LOCAL_CTRL,
+    PROTOCOL_CLASSIC,
+    PROTOCOL_NEO,
+    LocalProtocol,
+    protocol_for_service,
+)
 
 if TYPE_CHECKING:
     from ..managers.device_registry import DeviceRegistry
 
 _LOGGER = logging.getLogger(__name__)
 
-DEVICE_SERVICE_TYPE: Final[str] = "_esp_local_ctrl"
+DEVICE_SERVICE_TYPE: Final[str] = PROTOCOL_CLASSIC.service_type
 PROTO: Final[str] = "_tcp"
-MDNS_SERVICE_TYPE: Final[str] = f"{DEVICE_SERVICE_TYPE}.{PROTO}.local."
+MDNS_SERVICE_TYPE: Final[str] = PROTOCOL_CLASSIC.mdns_type
+# Every service a device this integration can control may advertise: the
+# classic one above, and RainMaker Neo's.
+MDNS_SERVICE_TYPES: Final[tuple[str, ...]] = tuple(
+    protocol.mdns_type for protocol in LOCAL_PROTOCOLS
+)
 
 # Seconds spent collecting announcements, then letting the last of them land.
 DISCOVERY_TIMEOUT: Final[float] = 20.0
@@ -50,6 +63,9 @@ class DeviceHost(Protocol):
 
     def is_cloud_device(self, node_id: str) -> bool:
         """Say whether the node is controlled through the cloud instead."""
+
+    def protocol_of(self, node_id: str) -> LocalProtocol:
+        """Return the local control protocol the node was set up with."""
 
     async def register_device(
         self, node_id: str, ip: str, port: int | None = None
@@ -117,12 +133,31 @@ def extract_model_from_service(service_info: ServiceInfo | None) -> str | None:
     return _txt_value(service_info, b"model")
 
 
+def serves_local_control(
+    service_info: ServiceInfo | None, protocol: LocalProtocol
+) -> bool:
+    """Say whether an advertised service is one the device can be controlled over.
+
+    A classic service always is. A Neo node lists what it serves in the
+    ``cap`` TXT record; a record without ``cap`` is given the benefit of the
+    doubt.
+    """
+    if protocol is not PROTOCOL_NEO or service_info is None:
+        return True
+    capabilities = _txt_value(service_info, b"cap")
+    if capabilities is None:
+        return True
+    return NEO_CAPABILITY_LOCAL_CTRL in {
+        capability.strip() for capability in capabilities.split(",")
+    }
+
+
 async def async_discover_devices(host: IotHost) -> list[DiscoveredDevice]:
     """Browse for ESP devices for a fixed window, and return what answered."""
     try:
         zc = await host.zeroconf()
         listener = ESPDeviceListener(host)
-        browser = ServiceBrowser(zc, MDNS_SERVICE_TYPE, listener)
+        browser = ServiceBrowser(zc, list(MDNS_SERVICE_TYPES), listener)
 
         try:
             await asyncio.wait_for(
@@ -203,6 +238,13 @@ class BaseMDNSListener(ServiceListener):
             if not node_id:
                 return
 
+            # The service it was announced under is what says which protocol
+            # the device speaks.
+            protocol = protocol_for_service(type_) or PROTOCOL_CLASSIC
+            if not serves_local_control(info, protocol):
+                _LOGGER.debug("Service %s does not offer local control, skipping", name)
+                return
+
             ip = ipv4_of(info)
             if ip is None:
                 _LOGGER.debug("No IP address found for service %s, skipping", name)
@@ -213,6 +255,7 @@ class BaseMDNSListener(ServiceListener):
                     node_id=node_id,
                     port=info.port or DEFAULT_PORT,
                     device_name=device_name,
+                    protocol=protocol,
                     model=extract_model_from_service(info),
                 ),
                 change_type,
@@ -250,6 +293,17 @@ class GlobalMDNSListener(BaseMDNSListener):
         """Process service change for configured devices only."""
         node_id, ip, port = device.node_id, device.ip, device.port
         if not self._is_locally_controlled(node_id):
+            return
+
+        # A node is followed under the service it was set up from; the same
+        # id under the other service is not this session.
+        if device.protocol is not self.api.protocol_of(node_id):
+            _LOGGER.debug(
+                "Device %s is set up as %s, ignoring its %s announcement",
+                node_id,
+                self.api.protocol_of(node_id).key,
+                device.protocol.key,
+            )
             return
 
         _LOGGER.debug(
@@ -365,18 +419,32 @@ class ESPDeviceListener(BaseMDNSListener):
     ) -> None:
         """Process discovered or removed service."""
         if change_type == "removed":
-            await self._async_handle_removal(device.node_id)
+            await self._async_handle_removal(device)
         else:
             await self._async_handle_discovery(device)
 
     async def _async_handle_discovery(self, device: DiscoveredDevice) -> None:
-        """Add a device to the list, or bring the entry it already has up to date."""
+        """Add a device to the list, or update the entry it already has.
+
+        One node id is one row. A node heard under both services is listed as
+        the Neo node it is, whichever announcement came first.
+        """
         async with self._lock:
             current_time = time.time()
             known = self._find(device.node_id)
 
+            other_service = known is not None and known.protocol is not device.protocol
+            if other_service and device.protocol is not PROTOCOL_NEO:
+                return
+
+            # The throttle is for one service repeating itself; the Neo
+            # service heard after the classic one is news however soon.
             last_time = self._last_discovery_times.get(device.node_id, 0)
-            if known and current_time - last_time < DISCOVERY_THROTTLE_INTERVAL:
+            if (
+                known
+                and not other_service
+                and current_time - last_time < DISCOVERY_THROTTLE_INTERVAL
+            ):
                 return
 
             self._last_discovery_times[device.node_id] = current_time
@@ -396,6 +464,7 @@ class ESPDeviceListener(BaseMDNSListener):
                 known.ip = device.ip
                 known.port = device.port
                 known.device_name = device.device_name
+                known.protocol = device.protocol
                 known.model = device.model
                 _LOGGER.debug(
                     "Updated device %s info: %s:%s (name=%s)",
@@ -408,10 +477,15 @@ class ESPDeviceListener(BaseMDNSListener):
             if not self.discovered_event.is_set():
                 self.discovered_event.set()
 
-    async def _async_handle_removal(self, node_id: str) -> None:
-        """Take a device that has gone away back off the list."""
+    async def _async_handle_removal(self, device: DiscoveredDevice) -> None:
+        """Take a device that has gone away off the list.
+
+        Only when the service that went is the one it is listed under.
+        """
+        node_id = device.node_id
         async with self._lock:
-            if self._find(node_id) is None:
+            known = self._find(node_id)
+            if known is None or known.protocol is not device.protocol:
                 _LOGGER.debug(
                     "Device %s was not in discovery list, removal skipped", node_id
                 )

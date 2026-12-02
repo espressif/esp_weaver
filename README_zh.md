@@ -28,6 +28,7 @@ ESP-Weaver 是面向 Home Assistant 的集成组件，用于在 Home Assistant �
 - **状态轮询**：每 60 秒经 HTTP 读取一次设备状态，写入出错时立即再读一次；固件不会向 Home Assistant 主动推送
 - **安全模式**：支持 ESP Local Control Sec0（不加密）、Sec1（PoP + AES-CTR）与 Sec2（SRP6a + AES-GCM）
 - **自动重连**：具备设备在线状态检测与断线自动恢复能力
+- **RainMaker Neo**：运行 ESP RainMaker Neo 固件并启用本地控制的设备，发现和添加方式相同；集成按设备广播的 mDNS 服务区分两者
 
 ### 通用
 
@@ -179,6 +180,8 @@ cd esp_weaver
 
 本地控制模式要求设备运行启用了本地控制的 ESP RainMaker 固件（`CONFIG_ESP_RMAKER_LOCAL_CTRL_AUTO_ENABLE`，RainMaker 中默认关闭；没开的固件根本不广播本地控制）。[esp-rainmaker](https://github.com/espressif/esp-rainmaker) 的示例——首先是 `led_light`——已在 `sdkconfig.defaults` 中启用它，且使用标准 RainMaker API（即[《开发产品 Profile：从固件到 Home Assistant》](docs/developing_a_product_profile_zh.md)中使用的 `esp_rmaker_*` 调用）编写。
 
+运行 ESP RainMaker Neo 固件的设备同样支持，前提是固件已启动 Neo 的本地控制服务；此时设备广播 `_esp_rmaker_ctrl._tcp`，添加步骤相同。下面几节介绍的是经典 ESP RainMaker 的示例。
+
 #### 支持的芯片（本地控制）
 
 | ESP32 | ESP32-C2 | ESP32-C3 | ESP32-C5 | ESP32-C6 | ESP32-C61 | ESP32-S3 |
@@ -223,8 +226,10 @@ cd esp-rainmaker/examples/led_light
 
 1. 集成通过 mDNS 自动发现局域网内的 ESP 设备
 2. 从列表中选择目标设备。广播的型号与上一步所选产品一致的设备，每行形如
-   `产品-型号-序号`；没有广播型号的固件（加 `model` TXT 记录之前的
-   ESP RainMaker）排在其后、显示为 `Other device-<n>`。设备由哪些设备类型组成，连接后逐个实体核对
+   `产品-型号-序号`；没有广播型号的固件（不带 `model` TXT 记录的
+   ESP RainMaker 或 ESP RainMaker Neo 固件）排在其后、显示为 `Other device-<n>`。列表不显示设备
+   所用的 SDK；集成根据设备广播的 mDNS 服务自己判断，并用所选产品中对应该 SDK 的 profile
+   与设备核对。设备由哪些设备类型组成，连接后逐个实体核对
 3. 若设备启用安全模式（Sec1 或 Sec2），需输入 PoP 凭据
 
 ### 后续步骤的说明
@@ -259,9 +264,12 @@ cd esp-rainmaker/examples/led_light
 
 ### 内置产品
 
-乐鑫在 `device_profiles/espressif/` 下内置了 35 份文件，每种有实际用途的已知设备类型
+乐鑫在 `device_profiles/espressif/classic/` 下内置了 35 份文件，每种有实际用途的已知设备类型
 一份、文件名即类型名（19 种 RainMaker 标准设备类型，加 16 种扩展类型），外加所有产品
-共用的服务层 `service_layer.yaml`。`esp.device.other` 与 `esp.device.thread-br` 没有
+共用的服务层 `service_layer.yaml`。这 35 份用于 ESP RainMaker 设备。同样的 35 种类型在
+`device_profiles/espressif/neo/` 下另有一套，用于 ESP RainMaker Neo 设备（两种 SDK 对部分
+参数的上报不同），文件名和产品 id 与前一套相同，只靠目录区分。产品列表中每种类型只有一行：集成根据设备广播的 mDNS
+服务判断它用的是哪种 SDK，选中哪台设备，就用该设备所属 SDK 的那份文件。`esp.device.other` 与 `esp.device.thread-br` 没有
 实体映射，因此不提供；使用前者的真实产品需要自己的 profile。每份内置文件只声明一种
 类型，因此有多种类型的节点（例如 esp-rainmaker 的 `multi_device` 示例）需要一份同时
 声明这几种类型的 profile，内置不提供此类组合文件，须将对应类型的
@@ -315,7 +323,8 @@ Samba、SSH 或文件编辑器加载项复制；在**添加集成** → **ESP-We
 ## 已知限制
 
 - **只通过 mDNS 发现设备。** 设备从集成在局域网上发现的列表
-  （`_esp_local_ctrl._tcp.local.`）中添加，没有填写 IP 地址或主机名的地方。
+  （`_esp_local_ctrl._tcp.local.`，RainMaker Neo 为 `_esp_rmaker_ctrl._tcp.local.`）中添加，
+  没有填写 IP 地址或主机名的地方。
   Home Assistant 与设备须在同一网段，或在网段之间转发 mDNS。
 - **一台设备一个产品。** 每台设备只绑定一份 profile。上报多种设备类型的节点需要
   一份同时声明这几种类型的 profile；内置产品每份只声明一种类型。
@@ -332,7 +341,7 @@ Samba、SSH 或文件编辑器加载项复制；在**添加集成** → **ESP-We
 ## 故障排查
 
 **未在网络上发现 ESP 设备。** 设备没有在 Home Assistant 能听到的地方广播
-`_esp_local_ctrl._tcp`。确认固件启用了本地控制、设备已连上 Wi-Fi、并与 Home
+`_esp_local_ctrl._tcp`（RainMaker Neo 为 `_esp_rmaker_ctrl._tcp`）。确认固件启用了本地控制、设备已连上 Wi-Fi、并与 Home
 Assistant 在同一网段（或网段间转发了 mDNS）。设备启动后等几秒，再打开**添加集成**。
 
 **发现的设备都已配置。** 网络上每台设备都已有条目。要给某台设备换产品，打开它的
@@ -378,6 +387,8 @@ Assistant 在同一网段（或网段间转发了 mDNS）。设备启动后等�
 ├─────────────────────────────────────────────────────────────┤
 │  iot/client/client.py (ESPLocalCtrlClient)                  │
 │  └── ESP Local Control 协议                                 │
+│  iot/client/neo_client.py (RMakerNeoClient)                 │
+│  └── RainMaker Neo 本地控制协议                             │
 ├─────────────────────────────────────────────────────────────┤
 │  iot/managers/ (管理器类)                                   │
 │  ├── DeviceRegistry      - 设备状态注册表                    │
@@ -400,6 +411,7 @@ Assistant 在同一网段（或网段间转发了 mDNS）。设备启动后等�
 | **PropertyManager** | `iot/managers/property_manager.py` | 属性操作、事件分发 |
 | **DeviceDiscoveryManager** | `iot/managers/entity_discovery.py` | 配置解析、实体发现 |
 | **ESPLocalCtrlClient** | `iot/client/client.py` | 协议层本地设备通信 |
+| **RMakerNeoClient** | `iot/client/neo_client.py` | RainMaker Neo 设备的协议层通信：使用 Neo 自己的端点，逐个请求读写 |
 
 
 ## 参考文档

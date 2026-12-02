@@ -11,7 +11,11 @@ from typing import Any
 import pytest
 
 from custom_components.esp_weaver.profiles.registry import ProfileRegistry
-from custom_components.esp_weaver.profiles.resolver import resolve_bindings
+from custom_components.esp_weaver.profiles.resolver import (
+    REASON_CONFLICT,
+    Resolution,
+    resolve_bindings,
+)
 from custom_components.esp_weaver.profiles.schema import (
     AttributeSpec,
     DeviceProfile,
@@ -206,6 +210,7 @@ class TestCoercion:
         ("data_type", "value", "expected"),
         [
             ("int", 3.7, 4),
+            ("int64", 3.7, 4),
             ("float", 3, 3.0),
             ("bool", 1, True),
             ("string", 12, "12"),
@@ -217,6 +222,20 @@ class TestCoercion:
         """Each declared type produces the matching Python type."""
         spec = _spec(data_type=data_type)
         assert ha_to_device(spec, value) == expected
+
+    @pytest.mark.parametrize("data_type", ["int", "int64"])
+    def test_a_whole_number_is_written_without_a_fraction(self, data_type: str) -> None:
+        """The firmware refuses ``5.0`` for an integer parameter."""
+        written = ha_to_device(_spec(data_type=data_type), 5.0)
+
+        assert written == 5
+        assert isinstance(written, int)
+
+    def test_a_64_bit_integer_is_kept_exactly(self) -> None:
+        """A float holds 53 bits: an int64 beyond that is not passed through one."""
+        wide = 2**62 + 1
+
+        assert ha_to_device(_spec(data_type="int64"), wide) == wide
 
     def test_uncoercible_value_is_left_alone(self, caplog: Any) -> None:
         """A value that cannot be converted warns instead of raising."""
@@ -991,6 +1010,73 @@ class TestDeclaredMustMatchReported:
 
         assert len(bindings) == 1
 
+    def test_a_bound_that_is_not_a_number_is_a_difference(self, caplog: Any) -> None:
+        """A device that reports a bound no number can equal has other bounds."""
+        bindings = self._resolve(
+            _dimmer_profile(data_type="int", bounds={"min": 0, "max": 100}),
+            _dimmer_config(data_type="int", bounds={"min": 0, "max": "high"}),
+        )
+
+        assert bindings == []
+        assert "bounds of 'Level'" in caplog.text
+
+    @pytest.mark.parametrize("reported", [None, {}])
+    def test_profile_bounds_stand_in_for_a_device_that_reports_none(
+        self, reported: dict[str, Any] | None
+    ) -> None:
+        """A device that names no range cannot differ, and gets the profile's."""
+        param: dict[str, Any] = {"data_type": "int"}
+        if reported is not None:
+            param["bounds"] = reported
+        bindings = self._resolve(
+            _dimmer_profile(data_type="int", bounds={"min": 0, "max": 100, "step": 1}),
+            _dimmer_config(**param),
+        )
+
+        assert bindings[0].primary is not None
+        assert bindings[0].primary.spec.bounds == {"min": 0, "max": 100, "step": 1}
+        assert bindings[0].primary.span == (0.0, 100.0)
+
+    def test_a_different_ui_type_skips_the_entity(self, caplog: Any) -> None:
+        """A UI type the device reports otherwise is a difference like any other."""
+        bindings = self._resolve(
+            _dimmer_profile(data_type="int", ui_type="esp.ui.dropdown"),
+            _dimmer_config(data_type="int", ui_type="esp.ui.hidden"),
+        )
+
+        assert bindings == []
+        assert "is not created" in caplog.text
+        assert "ui_type of 'Level'" in caplog.text
+
+    @pytest.mark.parametrize(
+        ("declared", "reported", "expected"),
+        [
+            ("esp.ui.slider", "esp.ui.slider", "esp.ui.slider"),
+            ("esp.ui.slider", None, "esp.ui.slider"),
+            (None, "esp.ui.text", "esp.ui.text"),
+        ],
+    )
+    def test_a_ui_type_one_side_leaves_out_is_not_a_difference(
+        self,
+        declared: str | None,
+        reported: str | None,
+        expected: str,
+        caplog: Any,
+    ) -> None:
+        """Only a UI type both sides state is compared; one side's is the one kept."""
+        attribute: dict[str, Any] = {"data_type": "int"}
+        if declared is not None:
+            attribute["ui_type"] = declared
+        param: dict[str, Any] = {"data_type": "int"}
+        if reported is not None:
+            param["ui_type"] = reported
+
+        bindings = self._resolve(_dimmer_profile(**attribute), _dimmer_config(**param))
+
+        assert bindings[0].primary is not None
+        assert bindings[0].primary.spec.ui_type == expected
+        assert "is not created" not in caplog.text
+
     def test_bounds_left_out_are_taken_from_the_device(self) -> None:
         """A profile that says nothing about bounds gets the device's."""
         bindings = self._resolve(
@@ -1073,6 +1159,58 @@ class TestDeclaredMustMatchReported:
         assert binding.writable is True
         assert "is not created" not in caplog.text
 
+    @pytest.mark.parametrize("flag", ["indexed", "a_later_flag"])
+    def test_any_other_flag_the_device_reports_is_a_difference(
+        self, caplog: Any, flag: str
+    ) -> None:
+        """Only the storage flags are passed over; RainMaker Neo's indexed is compared.
+
+        A profile that says read and write is held to a device that says read,
+        write and nothing else.
+        """
+        bindings = self._resolve(
+            _dimmer_profile(data_type="int", properties=["read", "write"]),
+            _dimmer_config(data_type="int", properties=["read", "write", flag]),
+        )
+
+        assert bindings == []
+        assert "is not created" in caplog.text
+        assert "properties of 'Level'" in caplog.text
+
+    def test_a_profile_that_states_indexed_fits_firmware_that_sets_it(
+        self, caplog: Any
+    ) -> None:
+        """Firmware that gives a parameter ``PROP_FLAG_INDEXED`` has a profile saying so."""
+        bindings = self._resolve(
+            _dimmer_profile(data_type="int", properties=["read", "write", "indexed"]),
+            _dimmer_config(
+                data_type="int",
+                properties=["read", "write", "time_series", "indexed"],
+            ),
+        )
+
+        assert len(bindings) == 1
+        assert bindings[0].writable is True
+        assert "is not created" not in caplog.text
+
+    def test_a_profile_that_states_indexed_is_held_to_it(self, caplog: Any) -> None:
+        """Stated and not reported is a difference like any other."""
+        bindings = self._resolve(
+            _dimmer_profile(data_type="int", properties=["read", "write", "indexed"]),
+            _dimmer_config(data_type="int", properties=["read", "write"]),
+        )
+
+        assert bindings == []
+        assert "properties of 'Level'" in caplog.text
+
+    def test_a_flag_no_sdk_has_is_not_one_a_profile_can_state(self) -> None:
+        """The schema knows read, write and indexed."""
+        with pytest.raises(ProfileError):
+            validate_profile(
+                _dimmer_profile(data_type="int", properties=["read", "a_later_flag"]),
+                "test.yaml",
+            )
+
     def test_different_data_type_skips_the_entity(self, caplog: Any) -> None:
         """A data type the device reports otherwise is not taken over."""
         bindings = self._resolve(
@@ -1082,6 +1220,26 @@ class TestDeclaredMustMatchReported:
 
         assert bindings == []
         assert "data_type of 'Level'" in caplog.text
+
+    def test_an_int_is_not_an_int64(self, caplog: Any) -> None:
+        """RainMaker Neo's 64-bit integer is a data type of its own."""
+        bindings = self._resolve(
+            _dimmer_profile(data_type="int"),
+            _dimmer_config(data_type="int64"),
+        )
+
+        assert bindings == []
+        assert "data_type of 'Level'" in caplog.text
+
+    def test_a_profile_that_states_int64_fits_a_device_that_reports_it(self) -> None:
+        """Stated and reported alike, the entity is made."""
+        bindings = self._resolve(
+            _dimmer_profile(data_type="int64"),
+            _dimmer_config(data_type="int64"),
+        )
+
+        assert bindings[0].primary is not None
+        assert bindings[0].primary.spec.data_type == "int64"
 
     def test_data_type_left_out_is_taken_from_the_device(self) -> None:
         """Without a data type in the profile, the device's is used for coercion."""
@@ -1148,6 +1306,225 @@ class TestDeclaredMustMatchReported:
 
         assert self._resolve(doc, config) == []
         assert "data_type of 'Raw'" in caplog.text
+
+
+def _reading_profile(unit: str | None = "°C", **entity: Any) -> dict[str, Any]:
+    """Return a one-sensor profile showing its reading in ``unit``."""
+    declared: dict[str, Any] = {
+        "platform": "sensor",
+        "name": "Temperature",
+        "key": "temperature",
+        "attributes": {"state": {"param": "Temperature", "data_type": "float"}},
+        **entity,
+    }
+    if unit is not None:
+        declared["unit"] = unit
+    return {
+        "version": 1,
+        "model": "T1",
+        "vendor": "acme",
+        "product": "thing",
+        "devices": [{"type": "esp.device.temperature-sensor", "entities": [declared]}],
+    }
+
+
+def _reading_config(*extra: dict[str, Any], **param: Any) -> dict[str, Any]:
+    """Return a node config whose sensor reports ``Temperature`` as given."""
+    return _node_config(
+        {
+            "name": "T",
+            "type": "esp.device.temperature-sensor",
+            "params": [_param("Temperature", data_type="float", **param), *extra],
+        }
+    )
+
+
+def _thermostat_profile(unit: str | None = None) -> dict[str, Any]:
+    """Return a one-climate profile, with a ``unit`` only when one is given."""
+    declared: dict[str, Any] = {
+        "platform": "climate",
+        "name": "Thermostat",
+        "key": "thermostat",
+        "attributes": {
+            "target_temperature": {"param": "Setpoint", "data_type": "float"},
+            "hvac_mode": {
+                "param": "Mode",
+                "data_type": "string",
+                "map": {"Heat": "heat", "Off": "off"},
+            },
+        },
+    }
+    if unit is not None:
+        declared["unit"] = unit
+    return {
+        "version": 1,
+        "model": "T1",
+        "vendor": "acme",
+        "product": "thing",
+        "devices": [{"type": "esp.device.thermostat", "entities": [declared]}],
+    }
+
+
+def _thermostat_config(**setpoint: Any) -> dict[str, Any]:
+    """Return a node config whose thermostat reports ``Setpoint`` as given."""
+    return _node_config(
+        {
+            "name": "T",
+            "type": "esp.device.thermostat",
+            "params": [
+                _param("Setpoint", data_type="float", **setpoint),
+                _param("Mode", data_type="string"),
+            ],
+        }
+    )
+
+
+class TestUnitMustMatchReported:
+    """The unit an entity shows must be the unit the device reports, where it reports one.
+
+    The unit shown is the profile's. RainMaker Neo firmware reports one too, on
+    the parameter; a reading in another unit would be shown under the wrong
+    one, so the entity is not created. Classic firmware reports no unit.
+    """
+
+    def _resolve(self, profile: dict[str, Any], config: dict[str, Any]) -> list[Any]:
+        return resolve_bindings("node1", config, {}, _registry_with(profile))
+
+    def test_the_unit_the_device_reports_builds_the_entity(self) -> None:
+        """Neo's name for the unit the profile writes is the same unit."""
+        bindings = self._resolve(
+            _reading_profile("°C"), _reading_config(unit="celsius")
+        )
+
+        assert [binding.unit for binding in bindings] == ["°C"]
+
+    def test_another_unit_skips_the_entity(self, caplog: Any) -> None:
+        """A Fahrenheit reading is not shown as Celsius."""
+        bindings = self._resolve(
+            _reading_profile("°C"), _reading_config(unit="fahrenheit")
+        )
+
+        assert bindings == []
+        assert "unit of 'Temperature'" in caplog.text
+        assert "the entity shows '°C', the device reports 'fahrenheit'" in caplog.text
+
+    def test_the_conflict_is_kept_for_diagnostics(self) -> None:
+        """The skipped entity names the field, both sides as they are."""
+        resolution = Resolution()
+        resolve_bindings(
+            "node1",
+            _reading_config(unit="fahrenheit"),
+            {},
+            _registry_with(_reading_profile("°C")),
+            resolution,
+        )
+
+        assert resolution.skipped[0]["reason"] == REASON_CONFLICT
+        assert resolution.skipped[0]["conflicts"] == [
+            {
+                "attribute": "state",
+                "param": "Temperature",
+                "field": "unit",
+                "declared": "°C",
+                "reported": "fahrenheit",
+            }
+        ]
+
+    def test_a_profile_stating_the_reported_unit_fits(self) -> None:
+        """The product that reports Fahrenheit has a profile that says so."""
+        bindings = self._resolve(
+            _reading_profile("°F"), _reading_config(unit="fahrenheit")
+        )
+
+        assert [binding.unit for binding in bindings] == ["°F"]
+
+    def test_a_device_that_reports_no_unit_is_not_compared(self) -> None:
+        """Classic firmware reports none, and Neo firmware need not."""
+        bindings = self._resolve(_reading_profile("°C"), _reading_config())
+
+        assert [binding.unit for binding in bindings] == ["°C"]
+
+    def test_a_profile_that_writes_no_unit_is_not_compared(self) -> None:
+        """Nothing is shown, so nothing can be shown wrongly."""
+        bindings = self._resolve(
+            _reading_profile(None), _reading_config(unit="fahrenheit")
+        )
+
+        assert [binding.unit for binding in bindings] == [None]
+
+    def test_a_unit_name_outside_neos_own_is_not_compared(self) -> None:
+        """A name ESP-Weaver does not know is held against neither side."""
+        bindings = self._resolve(
+            _reading_profile("°C"), _reading_config(unit="centigrade")
+        )
+
+        assert len(bindings) == 1
+
+    def test_a_unit_written_the_home_assistant_way_is_compared(
+        self, caplog: Any
+    ) -> None:
+        """Firmware that reports the symbol itself is held to it as well."""
+        assert self._resolve(_reading_profile("°C"), _reading_config(unit="°F")) == []
+        assert "unit of 'Temperature'" in caplog.text
+        assert (
+            len(self._resolve(_reading_profile("°C"), _reading_config(unit="°C"))) == 1
+        )
+
+    def test_the_name_is_read_whatever_its_case(self) -> None:
+        """``Celsius`` is ``celsius``."""
+        bindings = self._resolve(
+            _reading_profile("°C"), _reading_config(unit="Celsius")
+        )
+
+        assert len(bindings) == 1
+
+    def test_a_detail_is_not_in_the_entitys_unit(self) -> None:
+        """An extra attribute has its own unit; the entity's is its state's."""
+        profile = _reading_profile(
+            "°C", extra_attributes={"humidity": {"param": "Humidity"}}
+        )
+        config = _reading_config(
+            _param("Humidity", data_type="float", unit="percent"), unit="celsius"
+        )
+
+        assert len(self._resolve(profile, config)) == 1
+
+    def test_a_number_is_held_to_its_unit(self, caplog: Any) -> None:
+        """A number's unit is the unit of its value."""
+        profile = _dimmer_profile(data_type="int")
+        profile["devices"][0]["entities"][0]["unit"] = "s"
+
+        assert (
+            len(self._resolve(profile, _dimmer_config(data_type="int", unit="seconds")))
+            == 1
+        )
+        assert (
+            self._resolve(profile, _dimmer_config(data_type="int", unit="minutes"))
+            == []
+        )
+        assert "the entity shows 's', the device reports 'minutes'" in caplog.text
+
+    def test_a_climate_without_a_unit_is_in_celsius(self, caplog: Any) -> None:
+        """A thermostat shows Celsius unless its profile says otherwise."""
+        assert (
+            len(
+                self._resolve(_thermostat_profile(), _thermostat_config(unit="celsius"))
+            )
+            == 1
+        )
+        assert (
+            self._resolve(_thermostat_profile(), _thermostat_config(unit="fahrenheit"))
+            == []
+        )
+        assert "the entity shows '°C', the device reports 'fahrenheit'" in caplog.text
+
+    def test_a_climate_stating_fahrenheit_fits_firmware_that_reports_it(self) -> None:
+        """The profile's unit is the one compared once it is written."""
+        bindings = self._resolve(
+            _thermostat_profile("°F"), _thermostat_config(unit="fahrenheit")
+        )
+
+        assert [binding.unit for binding in bindings] == ["°F"]
 
 
 class TestDeviceClassOverride:

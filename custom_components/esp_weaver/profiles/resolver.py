@@ -7,10 +7,11 @@
 Devices and services are looked up by ``type`` (``esp.device.switch``) and,
 where a profile narrows on it, by ``name``; parameters by ``name``. All exact.
 What a profile states about a parameter - its type, data type, access, bounds,
-options - must be what the node's config reports for it; on any difference the
-entity is not created and the difference is logged. What the profile leaves
-unsaid is taken from the node. An entity missing any declared parameter is
-skipped rather than half-built.
+options - must be what the node's config reports for it, and so must the unit
+an entity shows where the node reports one; on any difference the entity is
+not created and the difference is logged. What the profile leaves unsaid is
+taken from the node. An entity missing any declared parameter is skipped
+rather than half-built.
 
 Keys are made unique per node: the first device of a type keeps the plain key,
 later ones are narrowed with their device name.
@@ -51,12 +52,39 @@ DEVICE_CLASS_ATTRIBUTE: Final[str] = "device_class"
 VALID_STRINGS_KEY: Final[str] = "valid_strs"
 
 # Properties the SDK puts in a node config that say how a value is stored, not
-# who may read or write it. A profile's ``properties`` states access only, so
-# these are not held against it. ``simple_ts`` is the SDK's spelling for a
-# simple time series parameter.
+# who may read or write it. A profile does not state these, so they are not
+# compared. ``simple_ts`` is the SDK's spelling for a simple time series
+# parameter. Every other property is compared, Neo's ``indexed`` included.
 STORAGE_PROPERTIES: Final[frozenset[str]] = frozenset(
     {"time_series", "simple_ts", "persist"}
 )
+
+# The unit an entity shows is the profile's. RainMaker Neo firmware reports
+# one as well, as a ``unit`` on the parameter (the classic SDK reports none):
+# these are the names Neo's SDK defines, and the Home Assistant unit each is.
+REPORTED_UNITS: Final[dict[str, str]] = {
+    "celsius": "°C",
+    "fahrenheit": "°F",
+    "kelvin": "K",
+    "lux": "lx",
+    "percent": "%",
+    "kpa": "kPa",
+    "degrees": "°",
+    "seconds": "s",
+    "minutes": "min",
+    "cubic_meters_per_hour": "m³/h",
+}
+
+# The attributes an entity's unit is the unit of, by platform.
+UNIT_ATTRIBUTES: Final[dict[str, tuple[str, ...]]] = {
+    "sensor": ("state",),
+    "number": ("value",),
+    "climate": ("current_temperature", "target_temperature"),
+    "water_heater": ("current_temperature", "target_temperature"),
+}
+
+# The unit of a platform whose profile writes none: what the entity then shows.
+ASSUMED_UNITS: Final[dict[str, str]] = {"climate": "°C", "water_heater": "°C"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +99,12 @@ class SpecConflict:
 
     def describe(self) -> str:
         """Return the conflict in one line, for a log or a form."""
+        if self.field == "unit":
+            # The unit shown is not always written: a climate has one by default.
+            return (
+                f"unit of {self.param!r}: the entity shows {self.declared!r}, "
+                f"the device reports {self.reported!r}"
+            )
         return (
             f"{self.field} of {self.param!r}: the profile declares "
             f"{self.declared!r}, the device reports {self.reported!r}"
@@ -128,7 +162,10 @@ class Resolution:
 
 
 def _access_properties(properties: Iterable[str]) -> tuple[str, ...]:
-    """Return the properties that govern reading and writing, in a fixed order."""
+    """Return the properties a profile is held to, in a fixed order.
+
+    All of them but the ones that say how a value is stored.
+    """
     kept = {name for name in properties if name not in STORAGE_PROPERTIES}
     return tuple(sorted(kept))
 
@@ -309,13 +346,55 @@ def _resolve_device_class(
     return translated
 
 
+def _reported_unit(runtime: dict[str, Any]) -> str | None:
+    """Return the Home Assistant unit the node reports for a parameter, or None.
+
+    None as well for a unit ESP-Weaver does not know, which is then held
+    against neither side: a name outside Neo's own is the firmware's to choose.
+    """
+    reported = _reported_text(runtime, "unit")
+    if reported is None:
+        return None
+    known = REPORTED_UNITS.get(reported.strip().lower())
+    if known is not None:
+        return known
+    return reported if reported in REPORTED_UNITS.values() else None
+
+
+def unit_conflicts(
+    entity: EntitySpec, param_index: dict[str, dict[str, Any]]
+) -> list[SpecConflict]:
+    """Return the parameters whose reported unit is not the unit the entity shows.
+
+    The unit shown is the profile's, so a reading in another unit would be
+    shown under the wrong one. Only the attributes the unit is the unit of
+    are looked at, and only where the node reports a unit: classic firmware
+    reports none.
+    """
+    shown = entity.unit or ASSUMED_UNITS.get(entity.platform)
+    if shown is None:
+        return []
+    conflicts: list[SpecConflict] = []
+    for attr_name in UNIT_ATTRIBUTES.get(entity.platform, ()):
+        spec = entity.attributes.get(attr_name)
+        runtime = param_index.get(spec.param) if spec is not None else None
+        if spec is None or runtime is None:
+            continue
+        reported = _reported_unit(runtime)
+        if reported is not None and reported != shown:
+            conflicts.append(
+                SpecConflict(attr_name, spec.param, "unit", shown, runtime["unit"])
+            )
+    return conflicts
+
+
 def entity_conflicts(
     entity: EntitySpec, param_index: dict[str, dict[str, Any]]
 ) -> list[SpecConflict]:
     """Return everything the profile states about the entity's parameters that the node contradicts.
 
-    Over the attributes and the extra attributes alike; a parameter the node
-    does not report cannot conflict.
+    Over the attributes and the extra attributes alike, and the entity's unit;
+    a parameter the node does not report cannot conflict.
     """
     conflicts: list[SpecConflict] = []
     for attr_name, spec in (
@@ -325,6 +404,7 @@ def entity_conflicts(
         runtime = param_index.get(spec.param)
         if runtime is not None:
             conflicts.extend(spec_conflicts(attr_name, spec, runtime))
+    conflicts.extend(unit_conflicts(entity, param_index))
     return conflicts
 
 

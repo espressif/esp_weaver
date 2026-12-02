@@ -21,6 +21,7 @@ from ..const import (
 from ..helpers.ha_types import ESPConfigEntryData
 from ..iot.cloud import CloudDeviceInfo, RainMakerCLIClient
 from ..iot.specs.keys import CONNECTION_MODE_CLOUD, RAINMAKER_REGION_GLOBAL
+from ..iot.specs.protocols import PROTOCOL_CLASSIC
 from .binding import BindingSteps
 from .const import (
     ABORT_NO_DEVICES,
@@ -238,6 +239,9 @@ class CloudSteps(BindingSteps):
         # object model, which the wait above already fetched.
         self._node_id = node_id
         self._node_params = {}
+        # The RainMaker cloud is reached for classic RainMaker devices only.
+        self._sdk = PROTOCOL_CLASSIC.key
+        self._settle_edition()
         return await self._async_summary()
 
     async def _wait_for_node_config(self, node_id: str) -> None:

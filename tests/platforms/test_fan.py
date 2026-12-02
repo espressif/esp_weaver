@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 from homeassistant.components.fan import FanEntityFeature
 from homeassistant.core import HomeAssistant
+import pytest
 
 from custom_components.esp_weaver.fan import ESPWeaverFan
 from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
@@ -28,8 +29,14 @@ def _param(name: str, spec: AttributeSpec) -> ParamBinding:
     return ParamBinding(device_name=DEVICE, attribute=name, spec=spec)
 
 
-def _attributes(speed: bool = True, direction: bool = True) -> dict[str, ParamBinding]:
-    """Build the attribute set of a fan with the given capabilities."""
+def _attributes(
+    speed: bool = True, direction: bool = True, lowest: int = 0
+) -> dict[str, ParamBinding]:
+    """Build the attribute set of a fan with the given capabilities.
+
+    ``lowest`` is where the device's speed range starts: zero for a device
+    that counts off as a speed, one for a device that does not.
+    """
     attributes = {
         "state": _param(
             "state",
@@ -49,7 +56,7 @@ def _attributes(speed: bool = True, direction: bool = True) -> dict[str, ParamBi
                 param=SPEED,
                 data_type="int",
                 properties=("read", "write"),
-                bounds={"min": 0, "max": SPEED_COUNT, "step": 1},
+                bounds={"min": lowest, "max": SPEED_COUNT, "step": 1},
                 scale={"to": [0, 100]},
             ),
         )
@@ -143,19 +150,7 @@ class TestFanCapabilities:
         A device whose range starts at one has no off inside it, and counting
         the span instead of the values would lose it a speed.
         """
-        attributes = _attributes()
-        attributes["percentage"] = _param(
-            "percentage",
-            AttributeSpec(
-                name="percentage",
-                param=SPEED,
-                data_type="int",
-                properties=("read", "write"),
-                bounds={"min": 1, "max": SPEED_COUNT, "step": 1},
-                scale={"to": [0, 100]},
-            ),
-        )
-        entity = _entity(coordinator, attributes=attributes)
+        entity = _entity(coordinator, attributes=_attributes(lowest=1))
 
         assert entity.speed_count == SPEED_COUNT
 
@@ -176,6 +171,34 @@ class TestFanReads:
 
         assert entity.is_on is False
         assert entity.percentage == 0
+
+    @pytest.mark.parametrize("lowest", [0, 1])
+    @pytest.mark.parametrize(
+        ("speed", "percentage"), [(1, 20), (2, 40), (3, 60), (4, 80), (5, 100)]
+    )
+    def test_a_speed_reads_the_same_wherever_the_range_starts(
+        self, coordinator: MagicMock, lowest: int, speed: int, percentage: int
+    ) -> None:
+        """Speed 1 of 5 is 20 percent, whether or not the device lists off as speed 0."""
+        entity = _entity(
+            coordinator,
+            attributes=_attributes(lowest=lowest),
+            report={POWER: True, SPEED: speed},
+        )
+
+        assert entity.percentage == percentage
+
+    def test_a_speed_that_is_not_a_number_is_not_read(
+        self, coordinator: MagicMock
+    ) -> None:
+        """A report that put something else under the speed leaves it unknown."""
+        entity = _entity(
+            coordinator,
+            attributes=_attributes(lowest=1),
+            report={POWER: True, SPEED: "fast"},
+        )
+
+        assert entity.percentage is None
 
     def test_names_the_reported_direction(self, coordinator: MagicMock) -> None:
         """The direction number is reported under the name the profile gives."""
@@ -209,6 +232,44 @@ class TestFanWrites:
 
         coordinator.api.set_params.assert_awaited_once_with(
             TEST_NODE_ID, {DEVICE: {POWER: True, SPEED: SPEED_COUNT}}
+        )
+
+    @pytest.mark.parametrize("lowest", [0, 1])
+    @pytest.mark.parametrize(
+        ("percentage", "speed"), [(20, 1), (40, 2), (60, 3), (80, 4), (100, 5)]
+    )
+    async def test_a_percentage_writes_the_same_speed_wherever_the_range_starts(
+        self,
+        hass: HomeAssistant,
+        coordinator: MagicMock,
+        lowest: int,
+        percentage: int,
+        speed: int,
+    ) -> None:
+        """Every speed of the device can be asked for, the lowest included."""
+        entity = _entity(coordinator, hass, attributes=_attributes(lowest=lowest))
+
+        await entity.async_set_percentage(percentage)
+
+        coordinator.api.set_params.assert_awaited_once_with(
+            TEST_NODE_ID, {DEVICE: {POWER: True, SPEED: speed}}
+        )
+        assert entity.percentage == percentage
+
+    async def test_a_range_without_zero_is_never_written_zero(
+        self, hass: HomeAssistant, coordinator: MagicMock
+    ) -> None:
+        """A percentage below the lowest speed asks for the lowest speed.
+
+        Zero is outside what such a device accepts, and RainMaker Neo firmware
+        answers success to a value it then ignores.
+        """
+        entity = _entity(coordinator, hass, attributes=_attributes(lowest=1))
+
+        await entity.async_set_percentage(5)
+
+        coordinator.api.set_params.assert_awaited_once_with(
+            TEST_NODE_ID, {DEVICE: {POWER: True, SPEED: 1}}
         )
 
     async def test_zero_percent_stops_the_fan(

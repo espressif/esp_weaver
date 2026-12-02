@@ -5,14 +5,16 @@
 """Device availability management for ESP IoT integration."""
 
 import asyncio
+from collections.abc import Callable
 import logging
 from typing import TYPE_CHECKING, Final
 
 from zeroconf.asyncio import AsyncServiceInfo
 
-from ..discovery import MDNS_SERVICE_TYPE, SERVICE_INFO_TIMEOUT_MS, ipv4_of
+from ..discovery import SERVICE_INFO_TIMEOUT_MS, ipv4_of
 from ..host import IotHost
 from ..specs.device_specs import DEFAULT_PORT
+from ..specs.protocols import PROTOCOL_CLASSIC, LocalProtocol
 
 if TYPE_CHECKING:
     from .device_registry import DeviceRegistry
@@ -34,11 +36,18 @@ class AvailabilityManager:
         host: IotHost,
         registry: "DeviceRegistry",
         default_port: int = DEFAULT_PORT,
+        *,
+        device_protocol: Callable[[str], LocalProtocol] | None = None,
     ) -> None:
-        """Initialize the availability manager."""
+        """Initialize the availability manager.
+
+        ``device_protocol`` returns the local control protocol a node speaks;
+        without it every node is classic.
+        """
         self.host = host
         self.registry = registry
         self.default_port = default_port
+        self._device_protocol = device_protocol
 
     async def check_tcp_port_ready(
         self,
@@ -133,10 +142,17 @@ class AvailabilityManager:
         Returns:
             True if the device answered mDNS and its port accepts connections.
         """
-        service_name = f"{node_id.upper()}.{MDNS_SERVICE_TYPE}"
+        protocol = (
+            self._device_protocol(node_id)
+            if self._device_protocol is not None
+            else PROTOCOL_CLASSIC
+        )
+        # Either firmware names its service instance after the node id.
+        service_type = protocol.mdns_type
+        service_name = f"{node_id.upper()}.{service_type}"
         try:
             aiozc = await self.host.async_zeroconf()
-            info = AsyncServiceInfo(MDNS_SERVICE_TYPE, service_name)
+            info = AsyncServiceInfo(service_type, service_name)
             answered = await info.async_request(aiozc.zeroconf, SERVICE_INFO_TIMEOUT_MS)
         except (ImportError, OSError, RuntimeError) as err:
             _LOGGER.debug(

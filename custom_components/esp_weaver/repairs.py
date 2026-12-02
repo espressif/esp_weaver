@@ -19,9 +19,11 @@ import voluptuous as vol
 from .const import CONF_NODE_ID
 from .data import domain_data
 from .flows.const import PLACEHOLDER_COUNT, PLACEHOLDER_PRODUCT, PLACEHOLDER_ROWS
+from .iot.specs.protocols import protocol_for_key
 from .profiles import (
     ISSUE_DATA_HASH,
     ISSUE_DATA_PRODUCT,
+    ISSUE_DATA_SDK,
     ISSUE_DATA_SOURCE,
     CatalogError,
     ProductCandidate,
@@ -50,11 +52,14 @@ UNKNOWN = "?"
 class ProfileUpdateFlow(RepairsFlow):
     """Offer every device on a product the product's current content."""
 
-    def __init__(self, product_id: str, source: str, content_hash: str) -> None:
-        """Remember which product's copy, and which content, the issue was raised for."""
+    def __init__(
+        self, product_id: str, source: str, content_hash: str, sdk: str
+    ) -> None:
+        """Remember the product, content and SDK the issue was raised for."""
         self._product_id = product_id
         self._source = source
         self._hash = content_hash
+        self._sdk = sdk
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -85,7 +90,7 @@ class ProfileUpdateFlow(RepairsFlow):
         # Each rebind sets its entry up again; the last prunes what nothing
         # points at any more.
         entries = entries_to_update(
-            self.hass, self._product_id, self._source, fetched.hash
+            self.hass, self._product_id, self._source, fetched.hash, self._sdk
         )
         if user_input is not None:
             for entry in entries:
@@ -150,4 +155,5 @@ async def async_create_fix_flow(
         str(data.get(ISSUE_DATA_PRODUCT, "")),
         str(data.get(ISSUE_DATA_SOURCE, "")),
         str(data.get(ISSUE_DATA_HASH, "")),
+        protocol_for_key(data.get(ISSUE_DATA_SDK)).key,
     )

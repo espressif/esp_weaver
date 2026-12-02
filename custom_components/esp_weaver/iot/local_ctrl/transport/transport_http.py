@@ -11,7 +11,7 @@ import contextlib
 import logging
 import socket
 import threading
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 
 from ..const import HTTP_CONNECTION_TIMEOUT
 from ..utils import str_to_bytes
@@ -20,6 +20,10 @@ from .transport import Transport
 __all__ = ["TransportHTTP"]
 
 _LOGGER = logging.getLogger(__name__)
+
+# What using a connection the other end has already closed raises. A timeout
+# is not among them: asking a silent device again does not help.
+_CLOSED_BY_PEER = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
 
 class TransportHTTP(Transport):
@@ -57,20 +61,34 @@ class TransportHTTP(Transport):
                 raise RuntimeError("Connection not available")
             data = str_to_bytes(data) if isinstance(data, str) else data
             try:
-                self.conn.request("POST", path, data, self.headers)
-                response = self.conn.getresponse()
-                for hdr_key, hdr_val in response.getheaders():
-                    if hdr_key == "Set-Cookie":
-                        self.headers["Cookie"] = hdr_val
-                if response.status == 200:
-                    return response.read().decode("latin-1")
-                # Consume response body to keep connection reusable
-                response.read()
-            except OSError as err:
+                try:
+                    status, body = self._exchange(path, data)
+                except _CLOSED_BY_PEER:
+                    # The device closed the connection after its last answer.
+                    # The session is the cookie's, so the request is sent once
+                    # more on a new connection; everything sent this way can
+                    # be received twice without harm.
+                    self.conn.close()
+                    status, body = self._exchange(path, data)
+            except (OSError, HTTPException) as err:
+                # HTTPException is not an OSError, and callers expect
+                # RuntimeError from a failed request.
                 raise RuntimeError("Connection Failure : " + str(err)) from err
-            raise RuntimeError(
-                "Server responded with error code " + str(response.status)
-            )
+            if status == 200:
+                return body.decode("latin-1")
+            raise RuntimeError("Server responded with error code " + str(status))
+
+    def _exchange(self, path: str, data: bytes) -> tuple[int, bytes]:
+        """Send one POST and read the whole answer; called with the lock held.
+
+        The body is read whatever the status, to keep the connection usable.
+        """
+        self.conn.request("POST", path, data, self.headers)
+        response = self.conn.getresponse()
+        for hdr_key, hdr_val in response.getheaders():
+            if hdr_key == "Set-Cookie":
+                self.headers["Cookie"] = hdr_val
+        return response.status, response.read()
 
     def _send_post_request_no_response(self, path: str, data: str | bytes) -> None:
         """Send POST request without waiting for response (for listener mode)."""
@@ -96,6 +114,19 @@ class TransportHTTP(Transport):
                     raise RuntimeError("Connection not available")
             except OSError as err:
                 raise RuntimeError("Connection Failure : " + str(err)) from err
+
+    def set_timeout(self, timeout: float) -> None:
+        """Bound how long one request may wait on the device from here on.
+
+        Applied to the open socket and to any the connection opens later.
+        """
+        with self._lock:
+            if self.conn is None:
+                return
+            self.conn.timeout = timeout
+            if self.conn.sock is not None:
+                with contextlib.suppress(OSError):
+                    self.conn.sock.settimeout(timeout)
 
     def reset_connection(self) -> None:
         """Clear http.client internal state, keep socket open for listener.
@@ -155,43 +186,49 @@ class TransportHTTP(Transport):
         Does NOT use recv(MSG_PEEK) as it can cause false positives
         in certain race conditions with non-blocking I/O.
 
+        Asked from the event loop, so the lock is not waited for: a
+        connection in use counts as healthy.
+
         Returns:
             True if socket is healthy, False otherwise.
         """
-        with self._lock:
-            try:
-                if self.conn is None or self.conn.sock is None:
-                    return False
-
-                sock = self.conn.sock
-
-                # Check socket file descriptor
-                try:
-                    fileno = sock.fileno()
-                    if fileno == -1:
-                        return False
-                except OSError:
-                    return False
-
-                # Check for errors detected by TCP keepalive
-                # This catches RST packets and other TCP-level errors
-                try:
-                    errcode = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
-                    if errcode != 0:
-                        return False
-                except OSError:
-                    return False
-
-                # Note: recv(MSG_PEEK) check removed to prevent false positives
-                # Real connection failures will be caught by:
-                # 1. SO_ERROR check above (catches RST, connection reset)
-                # 2. TCP keepalive (configured in client.py)
-                # 3. Actual send/recv failures during data operations
-
-                return True
-
-            except (OSError, AttributeError):
+        if not self._lock.acquire(blocking=False):
+            return True
+        try:
+            if self.conn is None or self.conn.sock is None:
                 return False
+
+            sock = self.conn.sock
+
+            # Check socket file descriptor
+            try:
+                fileno = sock.fileno()
+                if fileno == -1:
+                    return False
+            except OSError:
+                return False
+
+            # Check for errors detected by TCP keepalive
+            # This catches RST packets and other TCP-level errors
+            try:
+                errcode = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                if errcode != 0:
+                    return False
+            except OSError:
+                return False
+
+            # Note: recv(MSG_PEEK) check removed to prevent false positives
+            # Real connection failures will be caught by:
+            # 1. SO_ERROR check above (catches RST, connection reset)
+            # 2. TCP keepalive (configured in client.py)
+            # 3. Actual send/recv failures during data operations
+
+            return True
+
+        except (OSError, AttributeError):
+            return False
+        finally:
+            self._lock.release()
 
     async def send_data(self, ep_name: str, data: str | bytes) -> str:
         """Send and return response.

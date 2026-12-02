@@ -62,9 +62,13 @@ def product_doc(
     }
 
 
-def product_file(doc: dict[str, Any]) -> tuple[str, str]:
-    """Return the document as the file the repository would hold it in."""
-    return f"vendors/{doc['vendor']}/{doc['product']}.yaml", yaml.safe_dump(doc)
+def product_file(doc: dict[str, Any], group: str = "classic") -> tuple[str, str]:
+    """Return the document as the file the repository would hold it in.
+
+    Every product file is under its vendor's ``classic`` or ``neo`` directory.
+    """
+    path = f"vendors/{doc['vendor']}/{group}/{doc['product']}.yaml"
+    return path, yaml.safe_dump(doc)
 
 
 def pull_index(

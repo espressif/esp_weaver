@@ -1,0 +1,822 @@
+{
+  "espressif/classic/air_conditioner.yaml": {
+    "id": "espressif/air_conditioner",
+    "hash": "f8a2bbd47c4ffa83",
+    "model": "*",
+    "keys": {
+      "esp.device.air-conditioner": [
+        "air_conditioner"
+      ]
+    }
+  },
+  "espressif/classic/alarm_panel.yaml": {
+    "id": "espressif/alarm_panel",
+    "hash": "2d5491067b1c0f30",
+    "model": "*",
+    "keys": {
+      "esp.device.alarm-panel": [
+        "alarm_panel"
+      ]
+    }
+  },
+  "espressif/classic/battery_energy.yaml": {
+    "id": "espressif/battery_energy",
+    "hash": "c8975a6ccd303d30",
+    "model": "*",
+    "keys": {
+      "esp.device.battery-energy": [
+        "battery_energy"
+      ]
+    }
+  },
+  "espressif/classic/binary_sensor.yaml": {
+    "id": "espressif/binary_sensor",
+    "hash": "6ca7ebaa587e4b39",
+    "model": "*",
+    "keys": {
+      "esp.device.binary-sensor": [
+        "binary_sensor",
+        "debounce_time",
+        "report_interval"
+      ]
+    }
+  },
+  "espressif/classic/blinds_external.yaml": {
+    "id": "espressif/blinds_external",
+    "hash": "6bcb8b98e26f5dcf",
+    "model": "*",
+    "keys": {
+      "esp.device.blinds-external": [
+        "external_blinds"
+      ]
+    }
+  },
+  "espressif/classic/blinds_internal.yaml": {
+    "id": "espressif/blinds_internal",
+    "hash": "21881792d2fcd646",
+    "model": "*",
+    "keys": {
+      "esp.device.blinds-internal": [
+        "internal_blinds"
+      ]
+    }
+  },
+  "espressif/classic/event.yaml": {
+    "id": "espressif/event",
+    "hash": "0bac8a0b5689e4f1",
+    "model": "*",
+    "keys": {
+      "esp.device.event": [
+        "event"
+      ]
+    }
+  },
+  "espressif/classic/fan.yaml": {
+    "id": "espressif/fan",
+    "hash": "0ad65511070c4373",
+    "model": "*",
+    "keys": {
+      "esp.device.fan": [
+        "fan"
+      ]
+    }
+  },
+  "espressif/classic/garage_door.yaml": {
+    "id": "espressif/garage_door",
+    "hash": "9a3d66570aefaebb",
+    "model": "*",
+    "keys": {
+      "esp.device.garage-door": [
+        "garage_door",
+        "garage_door_lock"
+      ]
+    }
+  },
+  "espressif/classic/garage_door_lock.yaml": {
+    "id": "espressif/garage_door_lock",
+    "hash": "1b763a9e74da178c",
+    "model": "*",
+    "keys": {
+      "esp.device.garage-door-lock": [
+        "garage_door_lock"
+      ]
+    }
+  },
+  "espressif/classic/humidifier.yaml": {
+    "id": "espressif/humidifier",
+    "hash": "a0b76721846e747c",
+    "model": "*",
+    "keys": {
+      "esp.device.humidifier": [
+        "humidifier"
+      ]
+    }
+  },
+  "espressif/classic/humidity_sensor.yaml": {
+    "id": "espressif/humidity_sensor",
+    "hash": "c9b5c7844604c6e3",
+    "model": "*",
+    "keys": {
+      "esp.device.humidity-sensor": [
+        "humidity",
+        "temperature",
+        "humidity_min_threshold",
+        "humidity_max_threshold",
+        "temperature_min_threshold",
+        "temperature_max_threshold",
+        "update_interval"
+      ]
+    }
+  },
+  "espressif/classic/imu_gesture.yaml": {
+    "id": "espressif/imu_gesture",
+    "hash": "8f303322fa1529d1",
+    "model": "*",
+    "keys": {
+      "esp.device.imu-gesture": [
+        "imu_gesture",
+        "gesture_sensitivity"
+      ]
+    }
+  },
+  "espressif/classic/interactive_input.yaml": {
+    "id": "espressif/interactive_input",
+    "hash": "ed9f3c32f31e2f1f",
+    "model": "*",
+    "keys": {
+      "esp.device.interactive-input": [
+        "interactive_input",
+        "input_sensitivity"
+      ]
+    }
+  },
+  "espressif/classic/lawn_mower.yaml": {
+    "id": "espressif/lawn_mower",
+    "hash": "c0a16d733d577bc6",
+    "model": "*",
+    "keys": {
+      "esp.device.lawn-mower": [
+        "lawn_mower"
+      ]
+    }
+  },
+  "espressif/classic/light.yaml": {
+    "id": "espressif/light",
+    "hash": "a68a1b2c0e427ebb",
+    "model": "*",
+    "keys": {
+      "esp.device.light": [
+        "light"
+      ]
+    }
+  },
+  "espressif/classic/lightbulb.yaml": {
+    "id": "espressif/lightbulb",
+    "hash": "0c296b8648019127",
+    "model": "*",
+    "keys": {
+      "esp.device.lightbulb": [
+        "lightbulb"
+      ]
+    }
+  },
+  "espressif/classic/lock.yaml": {
+    "id": "espressif/lock",
+    "hash": "996eded312b1cea5",
+    "model": "*",
+    "keys": {
+      "esp.device.lock": [
+        "lock"
+      ]
+    }
+  },
+  "espressif/classic/low_power_sleep.yaml": {
+    "id": "espressif/low_power_sleep",
+    "hash": "da27f1ea1c79cbb7",
+    "model": "*",
+    "keys": {
+      "esp.device.low-power-sleep": [
+        "low_power_sleep"
+      ]
+    }
+  },
+  "espressif/classic/outlet.yaml": {
+    "id": "espressif/outlet",
+    "hash": "14e6b53578c3f618",
+    "model": "*",
+    "keys": {
+      "esp.device.outlet": [
+        "outlet"
+      ]
+    }
+  },
+  "espressif/classic/plug.yaml": {
+    "id": "espressif/plug",
+    "hash": "fd886eee59a6857a",
+    "model": "*",
+    "keys": {
+      "esp.device.plug": [
+        "plug"
+      ]
+    }
+  },
+  "espressif/classic/remote_control.yaml": {
+    "id": "espressif/remote_control",
+    "hash": "db82013f378d0a59",
+    "model": "*",
+    "keys": {
+      "esp.device.remote-control": [
+        "remote"
+      ]
+    }
+  },
+  "espressif/classic/sensor.yaml": {
+    "id": "espressif/sensor",
+    "hash": "9d1c9bec23eb4a65",
+    "model": "*",
+    "keys": {
+      "esp.device.sensor": [
+        "temperature",
+        "ambient_temperature",
+        "humidity",
+        "ambient_humidity",
+        "illuminance",
+        "pressure",
+        "co2",
+        "voc",
+        "pm25",
+        "temperature_min_threshold",
+        "temperature_max_threshold",
+        "humidity_min_threshold",
+        "humidity_max_threshold",
+        "illuminance_min_threshold",
+        "illuminance_max_threshold",
+        "pressure_min_threshold",
+        "pressure_max_threshold",
+        "co2_min_threshold",
+        "co2_max_threshold",
+        "voc_min_threshold",
+        "voc_max_threshold",
+        "pm25_min_threshold",
+        "pm25_max_threshold",
+        "update_interval",
+        "threshold_alarm_enabled"
+      ]
+    }
+  },
+  "espressif/classic/siren.yaml": {
+    "id": "espressif/siren",
+    "hash": "73894f7f16005bdd",
+    "model": "*",
+    "keys": {
+      "esp.device.siren": [
+        "siren"
+      ]
+    }
+  },
+  "espressif/classic/socket.yaml": {
+    "id": "espressif/socket",
+    "hash": "d012978bd78757a9",
+    "model": "*",
+    "keys": {
+      "esp.device.socket": [
+        "socket"
+      ]
+    }
+  },
+  "espressif/classic/speaker.yaml": {
+    "id": "espressif/speaker",
+    "hash": "58cca9fbcfb7a4f9",
+    "model": "*",
+    "keys": {
+      "esp.device.speaker": [
+        "speaker"
+      ]
+    }
+  },
+  "espressif/classic/switch.yaml": {
+    "id": "espressif/switch",
+    "hash": "4aa0fd87a84d4d42",
+    "model": "*",
+    "keys": {
+      "esp.device.switch": [
+        "switch"
+      ]
+    }
+  },
+  "espressif/classic/temperature_sensor.yaml": {
+    "id": "espressif/temperature_sensor",
+    "hash": "ff862d421e47536f",
+    "model": "*",
+    "keys": {
+      "esp.device.temperature-sensor": [
+        "temperature"
+      ]
+    }
+  },
+  "espressif/classic/thermostat.yaml": {
+    "id": "espressif/thermostat",
+    "hash": "45ead7ab2de02008",
+    "model": "*",
+    "keys": {
+      "esp.device.thermostat": [
+        "thermostat"
+      ]
+    }
+  },
+  "espressif/classic/tv.yaml": {
+    "id": "espressif/tv",
+    "hash": "30164c4383a287bf",
+    "model": "*",
+    "keys": {
+      "esp.device.tv": [
+        "tv"
+      ]
+    }
+  },
+  "espressif/classic/vacuum.yaml": {
+    "id": "espressif/vacuum",
+    "hash": "d4b3947eba72d1fc",
+    "model": "*",
+    "keys": {
+      "esp.device.vacuum": [
+        "vacuum"
+      ]
+    }
+  },
+  "espressif/classic/valve.yaml": {
+    "id": "espressif/valve",
+    "hash": "b96d6a2e8f28f1eb",
+    "model": "*",
+    "keys": {
+      "esp.device.valve": [
+        "valve"
+      ]
+    }
+  },
+  "espressif/classic/washer.yaml": {
+    "id": "espressif/washer",
+    "hash": "b9dedc09d5483f3c",
+    "model": "*",
+    "keys": {
+      "esp.device.washer": [
+        "running",
+        "paused",
+        "mode",
+        "run_cycle"
+      ]
+    }
+  },
+  "espressif/classic/water_heater_control.yaml": {
+    "id": "espressif/water_heater_control",
+    "hash": "4f430dab4e2b5c8e",
+    "model": "*",
+    "keys": {
+      "esp.device.water-heater-control": [
+        "water_heater"
+      ]
+    }
+  },
+  "espressif/classic/zigbee_gateway.yaml": {
+    "id": "espressif/zigbee_gateway",
+    "hash": "fe4ef0a32f37599a",
+    "model": "*",
+    "keys": {
+      "esp.device.zigbee_gateway": [
+        "add_zigbee_device"
+      ]
+    }
+  },
+  "espressif/neo/air_conditioner.yaml": {
+    "id": "espressif/air_conditioner",
+    "hash": "3f8e92cc30f4944d",
+    "model": "*",
+    "keys": {
+      "esp.device.air-conditioner": [
+        "air_conditioner"
+      ]
+    }
+  },
+  "espressif/neo/alarm_panel.yaml": {
+    "id": "espressif/alarm_panel",
+    "hash": "1047889643236a04",
+    "model": "*",
+    "keys": {
+      "esp.device.alarm-panel": [
+        "alarm_panel"
+      ]
+    }
+  },
+  "espressif/neo/battery_energy.yaml": {
+    "id": "espressif/battery_energy",
+    "hash": "c8975a6ccd303d30",
+    "model": "*",
+    "keys": {
+      "esp.device.battery-energy": [
+        "battery_energy"
+      ]
+    }
+  },
+  "espressif/neo/binary_sensor.yaml": {
+    "id": "espressif/binary_sensor",
+    "hash": "6ca7ebaa587e4b39",
+    "model": "*",
+    "keys": {
+      "esp.device.binary-sensor": [
+        "binary_sensor",
+        "debounce_time",
+        "report_interval"
+      ]
+    }
+  },
+  "espressif/neo/blinds_external.yaml": {
+    "id": "espressif/blinds_external",
+    "hash": "6bcb8b98e26f5dcf",
+    "model": "*",
+    "keys": {
+      "esp.device.blinds-external": [
+        "external_blinds"
+      ]
+    }
+  },
+  "espressif/neo/blinds_internal.yaml": {
+    "id": "espressif/blinds_internal",
+    "hash": "21881792d2fcd646",
+    "model": "*",
+    "keys": {
+      "esp.device.blinds-internal": [
+        "internal_blinds"
+      ]
+    }
+  },
+  "espressif/neo/event.yaml": {
+    "id": "espressif/event",
+    "hash": "0bac8a0b5689e4f1",
+    "model": "*",
+    "keys": {
+      "esp.device.event": [
+        "event"
+      ]
+    }
+  },
+  "espressif/neo/fan.yaml": {
+    "id": "espressif/fan",
+    "hash": "48b52d3a4306706d",
+    "model": "*",
+    "keys": {
+      "esp.device.fan": [
+        "fan"
+      ]
+    }
+  },
+  "espressif/neo/garage_door.yaml": {
+    "id": "espressif/garage_door",
+    "hash": "9a3d66570aefaebb",
+    "model": "*",
+    "keys": {
+      "esp.device.garage-door": [
+        "garage_door",
+        "garage_door_lock"
+      ]
+    }
+  },
+  "espressif/neo/garage_door_lock.yaml": {
+    "id": "espressif/garage_door_lock",
+    "hash": "1b763a9e74da178c",
+    "model": "*",
+    "keys": {
+      "esp.device.garage-door-lock": [
+        "garage_door_lock"
+      ]
+    }
+  },
+  "espressif/neo/humidifier.yaml": {
+    "id": "espressif/humidifier",
+    "hash": "a0b76721846e747c",
+    "model": "*",
+    "keys": {
+      "esp.device.humidifier": [
+        "humidifier"
+      ]
+    }
+  },
+  "espressif/neo/humidity_sensor.yaml": {
+    "id": "espressif/humidity_sensor",
+    "hash": "cf7052aabac7942d",
+    "model": "*",
+    "keys": {
+      "esp.device.humidity-sensor": [
+        "humidity",
+        "temperature",
+        "humidity_min_threshold",
+        "humidity_max_threshold",
+        "temperature_min_threshold",
+        "temperature_max_threshold",
+        "update_interval"
+      ]
+    }
+  },
+  "espressif/neo/imu_gesture.yaml": {
+    "id": "espressif/imu_gesture",
+    "hash": "e222ede8917b488c",
+    "model": "*",
+    "keys": {
+      "esp.device.imu-gesture": [
+        "imu_gesture",
+        "gesture_sensitivity"
+      ]
+    }
+  },
+  "espressif/neo/interactive_input.yaml": {
+    "id": "espressif/interactive_input",
+    "hash": "ed9f3c32f31e2f1f",
+    "model": "*",
+    "keys": {
+      "esp.device.interactive-input": [
+        "interactive_input",
+        "input_sensitivity"
+      ]
+    }
+  },
+  "espressif/neo/lawn_mower.yaml": {
+    "id": "espressif/lawn_mower",
+    "hash": "c0a16d733d577bc6",
+    "model": "*",
+    "keys": {
+      "esp.device.lawn-mower": [
+        "lawn_mower"
+      ]
+    }
+  },
+  "espressif/neo/light.yaml": {
+    "id": "espressif/light",
+    "hash": "12365e8ce391d306",
+    "model": "*",
+    "keys": {
+      "esp.device.light": [
+        "light"
+      ]
+    }
+  },
+  "espressif/neo/lightbulb.yaml": {
+    "id": "espressif/lightbulb",
+    "hash": "570c0fea8a1edf50",
+    "model": "*",
+    "keys": {
+      "esp.device.lightbulb": [
+        "lightbulb"
+      ]
+    }
+  },
+  "espressif/neo/lock.yaml": {
+    "id": "espressif/lock",
+    "hash": "996eded312b1cea5",
+    "model": "*",
+    "keys": {
+      "esp.device.lock": [
+        "lock"
+      ]
+    }
+  },
+  "espressif/neo/low_power_sleep.yaml": {
+    "id": "espressif/low_power_sleep",
+    "hash": "630ef2334277beb6",
+    "model": "*",
+    "keys": {
+      "esp.device.low-power-sleep": [
+        "low_power_sleep"
+      ]
+    }
+  },
+  "espressif/neo/outlet.yaml": {
+    "id": "espressif/outlet",
+    "hash": "14e6b53578c3f618",
+    "model": "*",
+    "keys": {
+      "esp.device.outlet": [
+        "outlet"
+      ]
+    }
+  },
+  "espressif/neo/plug.yaml": {
+    "id": "espressif/plug",
+    "hash": "fd886eee59a6857a",
+    "model": "*",
+    "keys": {
+      "esp.device.plug": [
+        "plug"
+      ]
+    }
+  },
+  "espressif/neo/remote_control.yaml": {
+    "id": "espressif/remote_control",
+    "hash": "db82013f378d0a59",
+    "model": "*",
+    "keys": {
+      "esp.device.remote-control": [
+        "remote"
+      ]
+    }
+  },
+  "espressif/neo/sensor.yaml": {
+    "id": "espressif/sensor",
+    "hash": "c53738ab3f9a79f5",
+    "model": "*",
+    "keys": {
+      "esp.device.sensor": [
+        "temperature",
+        "ambient_temperature",
+        "humidity",
+        "ambient_humidity",
+        "illuminance",
+        "pressure",
+        "co2",
+        "voc",
+        "pm25",
+        "temperature_min_threshold",
+        "temperature_max_threshold",
+        "humidity_min_threshold",
+        "humidity_max_threshold",
+        "illuminance_min_threshold",
+        "illuminance_max_threshold",
+        "pressure_min_threshold",
+        "pressure_max_threshold",
+        "co2_min_threshold",
+        "co2_max_threshold",
+        "voc_min_threshold",
+        "voc_max_threshold",
+        "pm25_min_threshold",
+        "pm25_max_threshold",
+        "update_interval",
+        "threshold_alarm_enabled"
+      ]
+    }
+  },
+  "espressif/neo/siren.yaml": {
+    "id": "espressif/siren",
+    "hash": "73894f7f16005bdd",
+    "model": "*",
+    "keys": {
+      "esp.device.siren": [
+        "siren"
+      ]
+    }
+  },
+  "espressif/neo/socket.yaml": {
+    "id": "espressif/socket",
+    "hash": "d012978bd78757a9",
+    "model": "*",
+    "keys": {
+      "esp.device.socket": [
+        "socket"
+      ]
+    }
+  },
+  "espressif/neo/speaker.yaml": {
+    "id": "espressif/speaker",
+    "hash": "58cca9fbcfb7a4f9",
+    "model": "*",
+    "keys": {
+      "esp.device.speaker": [
+        "speaker"
+      ]
+    }
+  },
+  "espressif/neo/switch.yaml": {
+    "id": "espressif/switch",
+    "hash": "4aa0fd87a84d4d42",
+    "model": "*",
+    "keys": {
+      "esp.device.switch": [
+        "switch"
+      ]
+    }
+  },
+  "espressif/neo/temperature_sensor.yaml": {
+    "id": "espressif/temperature_sensor",
+    "hash": "ff862d421e47536f",
+    "model": "*",
+    "keys": {
+      "esp.device.temperature-sensor": [
+        "temperature"
+      ]
+    }
+  },
+  "espressif/neo/thermostat.yaml": {
+    "id": "espressif/thermostat",
+    "hash": "ced61533e51fdbd4",
+    "model": "*",
+    "keys": {
+      "esp.device.thermostat": [
+        "thermostat"
+      ]
+    }
+  },
+  "espressif/neo/tv.yaml": {
+    "id": "espressif/tv",
+    "hash": "d91b982b836de0a6",
+    "model": "*",
+    "keys": {
+      "esp.device.tv": [
+        "tv"
+      ]
+    }
+  },
+  "espressif/neo/vacuum.yaml": {
+    "id": "espressif/vacuum",
+    "hash": "d4b3947eba72d1fc",
+    "model": "*",
+    "keys": {
+      "esp.device.vacuum": [
+        "vacuum"
+      ]
+    }
+  },
+  "espressif/neo/valve.yaml": {
+    "id": "espressif/valve",
+    "hash": "b96d6a2e8f28f1eb",
+    "model": "*",
+    "keys": {
+      "esp.device.valve": [
+        "valve"
+      ]
+    }
+  },
+  "espressif/neo/washer.yaml": {
+    "id": "espressif/washer",
+    "hash": "b9dedc09d5483f3c",
+    "model": "*",
+    "keys": {
+      "esp.device.washer": [
+        "running",
+        "paused",
+        "mode",
+        "run_cycle"
+      ]
+    }
+  },
+  "espressif/neo/water_heater_control.yaml": {
+    "id": "espressif/water_heater_control",
+    "hash": "3706e3867ebec8f0",
+    "model": "*",
+    "keys": {
+      "esp.device.water-heater-control": [
+        "water_heater"
+      ]
+    }
+  },
+  "espressif/neo/zigbee_gateway.yaml": {
+    "id": "espressif/zigbee_gateway",
+    "hash": "6ac370ce30290529",
+    "model": "*",
+    "keys": {
+      "esp.device.zigbee_gateway": [
+        "add_zigbee_device"
+      ]
+    }
+  },
+  "service_layer.yaml": {
+    "keys": {
+      "esp.service.time": [
+        "timezone",
+        "timezone_posix",
+        "device_time"
+      ],
+      "esp.service.system": [
+        "reboot",
+        "factory_reset",
+        "wifi_reset",
+        "network_reset"
+      ],
+      "esp.service.ota": [
+        "ota_status",
+        "ota_url",
+        "ota_info"
+      ],
+      "esp.service.schedule": [
+        "schedules"
+      ],
+      "esp.service.scenes": [
+        "scenes"
+      ],
+      "esp.service.local_control": [
+        "local_control",
+        "local_control_type"
+      ],
+      "esp.service.rmaker-user-auth": [
+        "user_token",
+        "base_url",
+        "user_token_status"
+      ],
+      "esp.service.groups": [
+        "group_id"
+      ],
+      "esp.service.rmaker-controller": [
+        "group_id"
+      ],
+      "esp.service.connectivity": [
+        "connectivity"
+      ]
+    }
+  }
+}

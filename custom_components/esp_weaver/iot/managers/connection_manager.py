@@ -9,7 +9,9 @@ import logging
 from typing import TYPE_CHECKING
 
 from ..client.client import ESPLocalCtrlClient
+from ..client.neo_client import RMakerNeoClient
 from ..host import IotHost
+from ..specs.protocols import PROTOCOL_CLASSIC, PROTOCOL_NEO, LocalProtocol
 
 if TYPE_CHECKING:
     from .device_registry import DeviceRegistry
@@ -39,19 +41,22 @@ class ConnectionManager:
         message_handler_factory: Callable[[str], Callable] | None = None,
         on_properties: Callable[[str, list], Awaitable[None]] | None = None,
         device_auth: Callable[[str], tuple[str, int]] | None = None,
+        device_protocol: Callable[[str], LocalProtocol] | None = None,
     ) -> None:
         """Initialize the connection manager.
 
         ``on_properties(node_id, properties)`` is handed what a node reports
         when its state is read back after connecting. ``device_auth`` returns
-        ``(pop, security_version)`` for a node, so this layer never reads
-        config entries itself.
+        ``(pop, security_version)`` for a node and ``device_protocol`` the
+        local control protocol it speaks, so this layer never reads config
+        entries itself. Without ``device_protocol`` every node is classic.
         """
         self.host = host
         self.registry = registry
         self._message_handler_factory = message_handler_factory
         self._on_properties = on_properties
         self._device_auth = device_auth
+        self._device_protocol = device_protocol
 
     def _on_connection_error(self, node_id: str) -> None:
         """Tell the host that a node's client has lost its connection."""
@@ -105,7 +110,15 @@ class ConnectionManager:
         """Build a client for one node, wired up but not yet connected."""
         pop_value, security_version = self._get_device_config(node_id)
 
-        client = ESPLocalCtrlClient(
+        protocol = (
+            self._device_protocol(node_id)
+            if self._device_protocol is not None
+            else PROTOCOL_CLASSIC
+        )
+        client_class = (
+            RMakerNeoClient if protocol is PROTOCOL_NEO else ESPLocalCtrlClient
+        )
+        client = client_class(
             node_id,
             ip,
             port=port,
