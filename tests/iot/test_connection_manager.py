@@ -790,3 +790,118 @@ class TestConnectionManagerConnectAndSyncSkipProcessing:
 
             assert success is True
             assert properties is None
+
+
+def _client(*, connects: bool = True) -> MagicMock:
+    """Return a client as the manager builds one, answering as told."""
+    client = MagicMock()
+    client.connect = AsyncMock(return_value=connects)
+    client.disconnect = AsyncMock()
+    client.is_connected = AsyncMock(return_value=connects)
+    client.get_property_values = AsyncMock(return_value=[{"name": "params"}])
+    return client
+
+
+class TestConnectionManagerSessionBookkeeping:
+    """Who is told, and what is recorded, when a session comes up."""
+
+    async def test_a_new_session_is_recorded_and_the_host_told(
+        self, host: FakeHost, registry: DeviceRegistry, manager: ConnectionManager
+    ) -> None:
+        """Whoever asked for the session, the node counts as answering after it."""
+        device = registry.register_device("test_node", "192.168.1.100", 8080)
+        assert device.registered is False
+
+        with patch(
+            "custom_components.esp_weaver.iot.managers.connection_manager.ESPLocalCtrlClient",
+            return_value=_client(),
+        ):
+            assert await manager._establish_session("test_node", "192.168.1.100", 8080)
+
+        assert device.registered is True
+        assert device.last_success is not None
+        assert host.made == ["test_node"]
+
+    async def test_the_record_is_current_when_the_host_is_told(
+        self, host: FakeHost, registry: DeviceRegistry, manager: ConnectionManager
+    ) -> None:
+        """The host may ask about the node from inside the notification."""
+        device = registry.register_device("test_node", "192.168.1.100", 8080)
+        seen: list[bool] = []
+        host.connection_made = lambda node_id: seen.append(device.registered)  # type: ignore[method-assign]
+
+        with patch(
+            "custom_components.esp_weaver.iot.managers.connection_manager.ESPLocalCtrlClient",
+            return_value=_client(),
+        ):
+            await manager._establish_session("test_node", "192.168.1.100", 8080)
+
+        assert seen == [True]
+
+    async def test_a_session_already_up_is_recorded_without_telling_the_host(
+        self, host: FakeHost, registry: DeviceRegistry, manager: ConnectionManager
+    ) -> None:
+        """Nothing was opened, so nothing is announced; the record is still put right."""
+        device = registry.register_device("test_node", "192.168.1.100", 8080)
+        registry.set_client("test_node", _client())
+
+        assert await manager._establish_session("test_node", "192.168.1.100", 8080)
+
+        assert device.registered is True
+        assert host.made == []
+
+    async def test_a_refused_session_changes_nothing(
+        self, host: FakeHost, registry: DeviceRegistry, manager: ConnectionManager
+    ) -> None:
+        """A device that did not accept the session is not counted as answering."""
+        device = registry.register_device("test_node", "192.168.1.100", 8080)
+
+        with patch(
+            "custom_components.esp_weaver.iot.managers.connection_manager.ESPLocalCtrlClient",
+            return_value=_client(connects=False),
+        ):
+            assert not await manager._establish_session(
+                "test_node", "192.168.1.100", 8080
+            )
+
+        assert device.registered is False
+        assert device.last_success is None
+        assert host.made == []
+
+    async def test_a_node_the_registry_does_not_hold_is_still_announced(
+        self, host: FakeHost, manager: ConnectionManager
+    ) -> None:
+        """A config flow connects before anything is registered."""
+        with patch(
+            "custom_components.esp_weaver.iot.managers.connection_manager.ESPLocalCtrlClient",
+            return_value=_client(),
+        ):
+            assert await manager._establish_session("test_node", "192.168.1.100", 8080)
+
+        assert host.made == ["test_node"]
+
+    async def test_the_host_is_told_before_the_state_is_read_back(
+        self, host: FakeHost, registry: DeviceRegistry
+    ) -> None:
+        """Entities are told the node is back before they are handed its state."""
+        order: list[str] = []
+
+        async def on_properties(node_id: str, properties: list) -> None:
+            order.append("properties")
+
+        host.connection_made = lambda node_id: order.append("made")  # type: ignore[method-assign]
+        manager = ConnectionManager(
+            host=host, registry=registry, on_properties=on_properties
+        )
+        registry.register_device("test_node", "192.168.1.100", 8080)
+
+        with patch(
+            "custom_components.esp_weaver.iot.managers.connection_manager.ESPLocalCtrlClient",
+            return_value=_client(),
+        ):
+            success, _ = await manager.connect_and_sync(
+                "test_node", "192.168.1.100", 8080
+            )
+
+        assert success is True
+        assert order == ["made", "properties"]

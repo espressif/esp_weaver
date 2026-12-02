@@ -404,9 +404,13 @@ class TestCommandState:
         }
 
     def test_a_device_that_accepts_nothing_says_so(self) -> None:
-        """An empty list still has to read as a sentence."""
+        """With no list to give, the sentence is one that needs none."""
         with pytest.raises(ServiceValidationError) as err:
             command_state({}, "start", TEST_NODE_ID, "Vacuum")
 
-        assert err.value.translation_placeholders is not None
-        assert err.value.translation_placeholders["accepted"] == "nothing"
+        assert err.value.translation_key == "command_not_offered"
+        assert err.value.translation_placeholders == {
+            "entity": "Vacuum",
+            "node_id": TEST_NODE_ID,
+            "command": "start",
+        }

@@ -4,6 +4,7 @@
 
 """Connection management for ESP IoT devices."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 import logging
 from typing import TYPE_CHECKING
@@ -70,6 +71,7 @@ class ConnectionManager:
     ) -> bool:
         """Establish ESP Local Control session with the device."""
         if await self._reuse_or_drop_client(node_id):
+            self._count_as_answering(node_id)
             return True
 
         # connect() reports failure rather than raising it, so there is no
@@ -84,7 +86,22 @@ class ConnectionManager:
 
         self.registry.set_client(node_id, client)
         _LOGGER.info("Successfully connected to device %s at %s:%s", node_id, ip, port)
+        # The record first: the host may ask about the node as soon as it is told.
+        self._count_as_answering(node_id)
+        self.host.connection_made(node_id)
         return True
+
+    def _count_as_answering(self, node_id: str) -> None:
+        """Record that the node holds a session, whoever asked for it.
+
+        Here rather than with any one caller: a write that finds the session
+        gone opens a new one without going through registration, and the node
+        answers then as much as it does after one. Left to registration alone,
+        such a node stayed counted as unavailable until the next poll.
+        """
+        if (device := self.registry.get_device(node_id)) is not None:
+            device.registered = True
+            device.last_success = asyncio.get_running_loop().time()
 
     async def _reuse_or_drop_client(self, node_id: str) -> bool:
         """Keep a working client for this node, or clear the way for a new one.

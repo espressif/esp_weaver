@@ -19,6 +19,7 @@ import voluptuous as vol
 from .const import CONF_NODE_ID
 from .data import domain_data
 from .flows.const import PLACEHOLDER_COUNT, PLACEHOLDER_PRODUCT, PLACEHOLDER_ROWS
+from .flows.profile_choice import markdown_literal
 from .iot.specs.protocols import protocol_for_key
 from .profiles import (
     ISSUE_DATA_HASH,
@@ -116,7 +117,7 @@ async def _rows(
     rows = []
     for entry in entries:
         before, after = await _counts(hass, api, entry, candidate)
-        rows.append(f"| {entry.title} | {before} | {after} |")
+        rows.append(f"| {markdown_literal(entry.title)} | {before} | {after} |")
     return "\n".join(rows) or "| — | — | — |"
 
 

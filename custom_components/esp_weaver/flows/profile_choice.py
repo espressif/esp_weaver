@@ -294,7 +294,7 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
                 # frontend translation cache cannot break during an upgrade.
                 PLACEHOLDER_PRODUCT_COUNT: str(len(self._catalog.lines(sdk=self._sdk))),
                 PLACEHOLDER_REPOSITORY: repository,
-                PLACEHOLDER_CURRENT: current or NOTHING,
+                PLACEHOLDER_CURRENT: markdown_literal(current or NOTHING),
                 PLACEHOLDER_RESULT: result,
             },
         )
@@ -369,7 +369,7 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
                 # Kept for compatibility with translations cached before the
                 # repository notice was removed from this page.
                 PLACEHOLDER_REPOSITORY: repository,
-                PLACEHOLDER_CURRENT: current or NOTHING,
+                PLACEHOLDER_CURRENT: markdown_literal(current or NOTHING),
             },
         )
 

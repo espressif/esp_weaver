@@ -26,10 +26,23 @@ def _assume_secured() -> dict[str, Any]:
     return {KEY_SECURITY_VERSION: 1, KEY_POP_REQUIRED: True}
 
 
-def _close_transport(transport: Transport) -> None:
-    """Close a throwaway transport, whatever state the device left it in."""
-    with contextlib.suppress(OSError, RuntimeError):
-        transport.close()
+def _close_transport(transport: Transport) -> asyncio.Future[None]:
+    """Close a throwaway transport, whatever state the device left it in.
+
+    On a worker thread. Closing waits for a request that is still in flight,
+    which is the case when the caller gave up on a device that holds its
+    answer back; that wait lasts up to the HTTP timeout, and on the event
+    loop it would stop Home Assistant for as long.
+
+    Returns:
+        The close under way, for a caller that has a reason to wait for it.
+    """
+
+    def close() -> None:
+        with contextlib.suppress(OSError, RuntimeError):
+            transport.close()
+
+    return asyncio.get_running_loop().run_in_executor(None, close)
 
 
 class ESPSecurityManager:
@@ -76,6 +89,7 @@ class ESPSecurityManager:
             _LOGGER.error("Error querying security for %s: %s", service_name, err)
             return _assume_secured()
         finally:
+            # Not waited for: a caller that timed out is not held any longer.
             _close_transport(transport)
 
         _LOGGER.info(
@@ -167,7 +181,7 @@ class ESPSecurityManager:
 
             finally:
                 if transport:
-                    _close_transport(transport)
+                    await _close_transport(transport)
                     # Delay after transport was used to let device release resources
                     await asyncio.sleep(POP_TEST_DISCONNECT_DELAY)
 

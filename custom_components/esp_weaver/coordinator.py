@@ -7,16 +7,17 @@
 import asyncio
 from collections.abc import Callable
 import contextlib
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 import time
 from typing import TYPE_CHECKING, Any, Final
 
 from aiohttp import ClientError
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import UNDEFINED
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
@@ -26,7 +27,7 @@ from .const import (
     RECONNECT_DELAYS,
     REDISCOVERY_MIN_INTERVAL_SECONDS,
 )
-from .helpers.signals import signal_connection_error
+from .helpers.signals import signal_connection_error, signal_connection_made
 from .identity import DOMAIN
 from .iot.parsers.property_parser import model_id_from_config
 from .polling import CloudPoller, DevicePoller, LocalPoller
@@ -39,6 +40,14 @@ _LOGGER = logging.getLogger(__name__)
 
 # Default update interval as timedelta
 DEFAULT_UPDATE_INTERVAL: Final = timedelta(seconds=DEFAULT_UPDATE_INTERVAL_SECONDS)
+
+# How long a node that has stopped answering is still shown as available.
+# The device keeps one session, and closes ours when another client opens its
+# own; the reconnection that follows takes a second or two, three when the
+# other client is still mid-handshake. Shown as unavailable for that long, an
+# entity refuses a command given in it and leaves an "unavailable" row in its
+# history. A node that is really gone is shown as such this much later.
+AVAILABILITY_GRACE_SECONDS: Final = 5
 
 
 def _device_of(
@@ -68,7 +77,8 @@ class ESPDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
     - **This coordinator** is the authority for entity ``available``. Platforms
       read ``coordinator.is_available``; they do not invent their own online
-      flag.
+      flag. What it shows follows what it knows at once when the node comes
+      back, and ``AVAILABILITY_GRACE_SECONDS`` late when the node goes.
     - **Local session** (registry client / ``is_device_available_async``) answers
       whether the current TCP session is usable. The poller and reconnect path
       consult it; they do not publish entity availability themselves.
@@ -116,6 +126,10 @@ class ESPDataUpdateCoordinator(DataUpdateCoordinator[None]):
         # that a node discovered over one route is not rediscovered over another.
         # Start unavailable until a poll or reconnect proves the node answers.
         self._last_available = False
+        # What entities are told. Follows the above, except that a loss is
+        # shown only once it has outlasted the grace period.
+        self._shown_available = False
+        self._cancel_grace: CALLBACK_TYPE | None = None
         # True after we have logged a loss, so recovery can log "back online"
         # without calling the first successful reach a recovery.
         self._unavailable_logged = False
@@ -148,15 +162,39 @@ class ESPDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 self._handle_connection_error,
             )
         )
+        config_entry.async_on_unload(
+            async_dispatcher_connect(
+                hass,
+                signal_connection_made(node_id),
+                self._handle_connection_made,
+            )
+        )
+
+    @callback
+    def _handle_connection_made(self) -> None:
+        """Note a session to this node that has just been opened.
+
+        By this coordinator's reconnection, by a write that found the session
+        gone, or by the node announcing itself. Entities are repainted here
+        only if they were showing the node as gone; its state follows, read
+        over the new session by whoever opened it.
+        """
+        was_shown = self._shown_available
+        self._set_available(True)
+        if not was_shown:
+            self.async_update_listeners()
 
     @callback
     def _handle_connection_error(self) -> None:
         """Note a connection this node's client has just lost.
 
         The backoff starts over: the node was reachable a moment ago, so the
-        first attempt is due at once, whatever an earlier run got to.
+        first attempt is due at once, whatever an earlier run got to. A loss
+        reported while an attempt is already under way is that attempt's to
+        deal with, unless a session opened elsewhere has since been counted:
+        that one is gone, and has to be counted as gone.
         """
-        if self._reconnecting:
+        if self._reconnecting and not self._last_available:
             return
 
         self._set_available(False)
@@ -171,15 +209,18 @@ class ESPDataUpdateCoordinator(DataUpdateCoordinator[None]):
     def _set_available(self, available: bool) -> None:
         """Set device availability state, without repainting entities.
 
-        Publishing is left to the end of a refresh or to the reconnection
-        attempt, which answers within half a second, so a blip is back before
-        anything is shown. Loss and recovery are each logged once at info.
+        A recovery is shown from the next repaint on, which the end of a
+        refresh or the caller sees to. A loss is shown only if the node is
+        still gone when the grace period ends, so a session that is reopened
+        within it never shows. Loss and recovery are each logged once at info.
 
         Every answer from the node, not only the first after a loss, clears
         the backoff count: this is the one place it is reset.
         """
         if available:
             self._reconnect_attempt = 0
+            self._stop_grace()
+            self._shown_available = True
 
         if self._last_available == available:
             return
@@ -194,6 +235,29 @@ class ESPDataUpdateCoordinator(DataUpdateCoordinator[None]):
         elif was_available:
             _LOGGER.info("Device %s is unavailable", self.node_id)
             self._unavailable_logged = True
+            if self._shown_available and self._cancel_grace is None:
+                self._cancel_grace = async_call_later(
+                    self.hass, AVAILABILITY_GRACE_SECONDS, self._grace_expired
+                )
+
+    def _stop_grace(self) -> None:
+        """Drop the pending switch to showing the node as unavailable."""
+        if self._cancel_grace is not None:
+            self._cancel_grace()
+            self._cancel_grace = None
+
+    @callback
+    def _grace_expired(self, _now: datetime) -> None:
+        """Show the node as unavailable: it has stayed gone for the grace period.
+
+        Nothing ends the grace sooner, a write that could not reopen the
+        session included: while another controller keeps taking the session
+        such a write fails with the device in order, and the session is
+        reopened a moment later.
+        """
+        self._cancel_grace = None
+        self._shown_available = False
+        self.async_update_listeners()
 
     def _release_discovery_hold(self) -> None:
         """Stop standing in for the entities; polling follows them from here."""
@@ -204,28 +268,46 @@ class ESPDataUpdateCoordinator(DataUpdateCoordinator[None]):
         self._discovery_hold = None
 
     def _schedule_reconnection(self, delay: float = 0.5) -> None:
-        """Try to reach a local device again in ``delay`` seconds, if nothing already is."""
+        """Start trying to reach a local device again, unless that is under way.
+
+        The first attempt is made in ``delay`` seconds.
+        """
         if self._reconnecting or not self._poller.reconnects:
             return
 
-        self._reconnect_task = self.hass.async_create_task(
-            self._delayed_reconnection(delay),
+        # A background task: a run lasts over a minute for a device that is
+        # switched off, and Home Assistant must not wait for it to finish
+        # starting up. ``async_shutdown`` cancels it.
+        self._reconnect_task = self.hass.async_create_background_task(
+            self._reconnect_with_backoff(delay),
             name=f"{DOMAIN}_reconnect_{self.node_id}",
         )
 
-    async def _delayed_reconnection(self, delay: float) -> bool:
-        """Wait out the backoff, then make one attempt.
+    async def _reconnect_with_backoff(self, delay: float) -> bool:
+        """Try to reach the device until it answers or the delays run out.
+
+        One task for the whole run, waiting ``delay`` and then each of
+        ``RECONNECT_DELAYS`` in turn. The next attempt cannot be left to a
+        task of its own: scheduled from inside this one, it would find this
+        one still pending and not start. When the delays run out the next
+        poll starts another run.
 
         Returns:
             True if the device is available again.
         """
-        current_task = self._reconnect_task
         try:
-            await asyncio.sleep(delay)
-            return await self._attempt_single_reconnection()
+            while True:
+                await asyncio.sleep(delay)
+                if await self._attempt_single_reconnection():
+                    return True
+                if self._reconnect_attempt >= len(RECONNECT_DELAYS):
+                    self._reconnect_attempt = 0
+                    return False
+                delay = RECONNECT_DELAYS[self._reconnect_attempt]
+                self._reconnect_attempt += 1
         finally:
-            # Only clear if no new task was scheduled during reconnection
-            if self._reconnect_task is current_task:
+            # Unless shutdown or a later run has already replaced it.
+            if self._reconnect_task is asyncio.current_task():
                 self._reconnect_task = None
 
     async def _async_update_data(self) -> None:
@@ -361,7 +443,7 @@ class ESPDataUpdateCoordinator(DataUpdateCoordinator[None]):
         return just_discovered, just_discovered
 
     async def _attempt_single_reconnection(self) -> bool:
-        """Make one attempt to reach the device, scheduling the next if it fails.
+        """Make one attempt to reach the device; a failure is logged, not raised.
 
         Returns:
             True if the device is available again.
@@ -376,7 +458,6 @@ class ESPDataUpdateCoordinator(DataUpdateCoordinator[None]):
             _LOGGER.exception(
                 "Unexpected error during reconnection for %s", self.node_id
             )
-        self._schedule_next_reconnection_if_needed()
         return False
 
     async def _try_reconnect(self) -> bool:
@@ -423,22 +504,15 @@ class ESPDataUpdateCoordinator(DataUpdateCoordinator[None]):
             self.async_refresh(), name=f"{DOMAIN}_refresh_{self.node_id}"
         )
 
-    def _schedule_next_reconnection_if_needed(self) -> None:
-        """Schedule next reconnection attempt if retries remain."""
-        # Nothing else would repaint until the next poll, up to a minute away.
-        self.async_update_listeners()
-
-        if self._reconnect_attempt < len(RECONNECT_DELAYS):
-            delay = RECONNECT_DELAYS[self._reconnect_attempt]
-            self._reconnect_attempt += 1
-            self._schedule_reconnection(delay)
-        else:
-            self._reconnect_attempt = 0
-
     @property
     def is_available(self) -> bool:
-        """Return True if device is available."""
-        return self._last_available
+        """Return True if entities are to show the device as available.
+
+        Still True for ``AVAILABILITY_GRACE_SECONDS`` after the node stops
+        answering. A command given in that time is sent: the write reopens
+        the session, or fails with an error the user sees.
+        """
+        return self._shown_available
 
     @property
     def firmware_version(self) -> str | None:
@@ -451,6 +525,7 @@ class ESPDataUpdateCoordinator(DataUpdateCoordinator[None]):
         Event listeners are automatically cleaned up via config_entry.async_on_unload().
         """
         self._release_discovery_hold()
+        self._stop_grace()
 
         # Cancel pending reconnection task
         if self._reconnect_task is not None and not self._reconnect_task.done():

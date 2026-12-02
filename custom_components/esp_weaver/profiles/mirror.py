@@ -33,6 +33,7 @@ from .github import UPSTREAM_REPO, RefError, RepositoryRef, async_read_ref
 from .index import GITHUB_RAW, INDEX_FILE, MAX_INDEX_SIZE, parse_index
 from .product import CATEGORY_UNKNOWN, SOURCE_REPO, ProductCandidate
 from .schema import ProfileError, parse_profile, validate_profile
+from .store import restored_content, storable_content
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -194,7 +195,9 @@ class RepositoryMirror:
             content = record.get("content")
             if content is not None:
                 try:
-                    content = validate_profile(content, f"repository copy of {key}")
+                    content = validate_profile(
+                        restored_content(content), f"repository copy of {key}"
+                    )
                 except ProfileError as err:
                     # The schema moves between releases; the product stays
                     # listed and its file is downloaded again when wanted.
@@ -410,7 +413,10 @@ class RepositoryMirror:
         """Write the copy."""
         await self._store.async_save(
             {
-                KEY_PRODUCTS: self._products,
+                KEY_PRODUCTS: {
+                    key: {**record, "content": storable_content(record.get("content"))}
+                    for key, record in self._products.items()
+                },
                 KEY_SYNCED_AT: self.synced_at,
                 KEY_SOURCE: self.source,
                 KEY_SOURCE_COMMIT: self.source_commit,

@@ -6,7 +6,7 @@
     "device_online": "Online",
     "device_offline": "Offline",
     "devices_matched": "Devices matching **{product}**: {count}",
-    "other_devices": "Found {silent} device(s) listed as Other device (no model information provided).",
+    "other_devices": "Devices listed as Other device (no model information provided): {silent}",
     "repository_offline": "If the expected manufacturer is not in the list, check Home Assistant's network connection and try again.",
     "repository_following": "Profiles are being read from pull request {source} at commit {commit}, instead of the published repository. Clear the pull request field on the first step to use the published repository.",
     "repository_following_unread": "Profiles are set to be read from pull request {source}, but it has not been read successfully. Clear the pull request field on the first step to use the published repository.",
@@ -18,9 +18,9 @@
     "mismatch_model": "The device model is missing or does not match the selected product.",
     "mismatch_sdk": "The selected product has no profile for the firmware this device runs.",
     "threshold_high_title": "{device}: {sensor} too high",
-    "threshold_high_message": "{sensor} reads {value}{unit}, above the {threshold}{unit} limit you set.",
+    "threshold_high_message": "{sensor} reads {value}{unit}, above the maximum threshold of {threshold}{unit}.",
     "threshold_low_title": "{device}: {sensor} too low",
-    "threshold_low_message": "{sensor} reads {value}{unit}, below the {threshold}{unit} limit you set."
+    "threshold_low_message": "{sensor} reads {value}{unit}, below the minimum threshold of {threshold}{unit}."
   },
   "exceptions": {
     "profile_unbound": {
@@ -42,10 +42,10 @@
       "message": "Could not download the profile from {url}: {error}"
     },
     "import_too_large": {
-      "message": "The file at {url} exceeds the {limit} KB profile size limit. Check that the link points directly to the profile file."
+      "message": "The file at {url} exceeds the {limit} KB profile size limit. Check that the URL points directly to the profile file."
     },
     "import_not_text": {
-      "message": "The file at {url} is not UTF-8 text. If this is a GitHub file page, use its raw link."
+      "message": "The file at {url} is not UTF-8 text. If this is a GitHub file page, use its raw URL."
     },
     "import_invalid": {
       "message": "The downloaded profile `{filename}` failed validation, so nothing was saved: {detail}"
@@ -63,10 +63,10 @@
       "message": "`{filename}` exceeds the {limit} KB profile size limit. Check that you selected the correct file."
     },
     "upload_not_text": {
-      "message": "The uploaded file is not UTF-8 text. Save it as UTF-8 and choose it again."
+      "message": "The uploaded file is not UTF-8 text. Save it as UTF-8 and select it again."
     },
     "upload_expired": {
-      "message": "The upload is no longer available. Please choose the file again."
+      "message": "The upload is no longer available. Select the file again."
     },
     "upload_unreadable": {
       "message": "Could not read the upload: {error}"
@@ -91,6 +91,9 @@
     },
     "command_not_accepted": {
       "message": "{entity} does not support {command}. Supported commands: {accepted}."
+    },
+    "command_not_offered": {
+      "message": "{entity} does not support {command}."
     },
     "remote_no_commands": {
       "message": "{entity} has no individual commands to send. Turn it on by selecting one of its activities."
@@ -122,13 +125,13 @@
       },
       "connection_mode": {
         "title": "Select connection",
-        "description": "Choose how you want ESP-Weaver to connect to your device.\n\n• **Local control**: Find devices connected to the same network as Home Assistant\n• **Cloud control**: Connect through ESP RainMaker",
+        "description": "Select how ESP-Weaver connects to the device.\n\n• **Local control**: Find devices connected to the same network as Home Assistant\n• **Cloud control**: Connect through ESP RainMaker",
         "data": {
           "connection_mode": "Connection mode"
         }
       },
       "rainmaker_login": {
-        "title": "Sign in to RainMaker",
+        "title": "Sign in to ESP RainMaker",
         "description": "Sign in to your ESP RainMaker account to view and add its devices.",
         "data": {
           "rainmaker_region": "Region",
@@ -136,12 +139,12 @@
           "password": "Password"
         },
         "data_description": {
-          "rainmaker_region": "The RainMaker region where the devices are registered."
+          "rainmaker_region": "The ESP RainMaker region where the devices are registered."
         }
       },
       "cloud_action_select": {
-        "title": "Choose an action",
-        "description": "Choose whether to add a device already in your account or set up a new device over Bluetooth.",
+        "title": "Select an action",
+        "description": "Select whether to add a device already in your account or set up a new device over Bluetooth.",
         "data": {
           "action": "Action"
         }
@@ -224,8 +227,8 @@
       "invalid_pop": "The PoP is invalid. Check it and try again.",
       "cannot_connect": "Could not connect to the device. Make sure it is powered on and connected to the same network as Home Assistant.",
       "invalid_device_selection": "Select a device from the list.",
-      "rainmaker_not_logged_in": "Sign in to RainMaker first.",
-      "rainmaker_login_failed": "Could not sign in to RainMaker. Check your credentials.",
+      "rainmaker_not_logged_in": "Sign in to ESP RainMaker first.",
+      "rainmaker_login_failed": "Could not sign in to ESP RainMaker. Check your credentials.",
       "provisioning_failed": "Could not set up the device. Make sure it is in provisioning mode and try again.",
       "wifi_ssid_required": "Enter the Wi-Fi SSID.",
       "wifi_password_required": "Wi-Fi password is required. Open networks are not supported.",
@@ -233,9 +236,9 @@
       "import_bad_filename": "`{filename}` is not a valid profile filename. Use a filename ending in .yaml or .yml, without a directory path.",
       "import_exists": "`{filename}` already exists. Turn on \"Replace an existing file with the same name\" to replace it.",
       "import_write_failed": "Could not write `{filename}` to the profile directory: {error}",
-      "upload_expired": "The upload is no longer available. Please choose the file again.",
+      "upload_expired": "The upload is no longer available. Select the file again.",
       "upload_invalid": "The profile `{filename}` failed validation, so nothing was saved: {detail}",
-      "upload_not_text": "The selected file is not UTF-8 text. Save it as UTF-8 and choose it again.",
+      "upload_not_text": "The selected file is not UTF-8 text. Save it as UTF-8 and select it again.",
       "upload_too_large": "`{filename}` exceeds the {limit} KB profile size limit. Check that you selected the correct file.",
       "upload_unreadable": "Could not read the file you chose: {error}",
       "profile_unknown": "Select a product from the list. Typing only filters the list.",
@@ -248,6 +251,7 @@
     },
     "abort": {
       "already_configured": "This device is already configured.",
+      "already_in_progress": "This device is already being added in another dialog. Finish or close that one first.",
       "no_devices_found": "No devices were found. Make sure your device is powered on and connected to the same network as Home Assistant, then try again.",
       "security_unknown": "**{device_name}** did not respond during connection setup, so it was not added. Wait for the device to finish starting and try again.",
       "node_unread": "The device connected but did not provide the information needed to add it. Make sure the device is online and try again.",
@@ -410,7 +414,7 @@
         }
       },
       "low_power_sleep": {
-        "name": "Low Power Sleep",
+        "name": "Sleep State",
         "state": {
           "awake": "Awake",
           "light_sleep": "Light Sleep",
@@ -562,7 +566,7 @@
     },
     "alarm_control_panel": {
       "alarm_panel": {
-        "name": "Security Panel"
+        "name": "Alarm Panel"
       }
     },
     "button": {
@@ -701,11 +705,11 @@
   },
   "issues": {
     "profile_invalid": {
-      "title": "Device profile {filename} is invalid",
+      "title": "Product profile {filename} is invalid",
       "description": "ESP-Weaver could not load the profile `{filename}` from `{directory}`, so it is excluded from the product list. Devices already using a stored copy are not affected.\n\nValidation error:\n\n```\n{detail}\n```\n\nCorrect the profile, then run the `esp_weaver.reload` action or reload the integration."
     },
     "profile_misplaced": {
-      "title": "Device profile {filename} will be removed by an update",
+      "title": "Product profile {filename} will be removed by an update",
       "description": "The profile `{filename}` is stored in `{directory}`, which is replaced when ESP-Weaver is updated.\n\nMove the profile to `{custom_dir}` in your Home Assistant configuration directory, then run the `esp_weaver.reload` action. Profiles in that directory are preserved during updates."
     },
     "profile_update": {
@@ -726,7 +730,7 @@
   },
   "services": {
     "reload": {
-      "name": "Reload or import device profiles",
+      "name": "Reload or import product profiles",
       "description": "Reloads the local profile directory, online profile catalog, and all ESP-Weaver devices. To import a profile first, provide its URL. A profile that fails validation is not saved.",
       "fields": {
         "url": {

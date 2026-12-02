@@ -20,7 +20,7 @@ from homeassistant.helpers.storage import Store
 from ..data import domain_data
 from ..identity import DOMAIN
 from .product import SOURCE_CACHED, ProductCandidate, category_of
-from .schema import ProfileError, validate_profile
+from .schema import INTEGER_DATA_TYPES, ProfileError, validate_profile
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,10 +50,90 @@ _KEY_SEPARATOR: Final = "@"
 # before the entry pointing at it exists.
 PRUNE_GRACE: Final = timedelta(minutes=5)
 
+# JSON keys are text, and a profile's ``map`` and ``state_when`` are keyed by
+# what the device reports: a number or a boolean as often as text. A mapping
+# with such a key is written as its pairs under this name, so that it is read
+# back with the keys it had.
+_PAIRS: Final = "__pairs__"
+# The attribute fields keyed by a value of the attribute's parameter.
+_VALUE_KEYED: Final = ("map", "state_when")
+_BOOLEAN_KEYS: Final = {"true": True, "false": False}
+
 
 def record_key(product_id: str, content_hash: str) -> str:
     """Return the key one product's content is stored under."""
     return f"{product_id}{_KEY_SEPARATOR}{content_hash}"
+
+
+def storable_content(node: Any) -> Any:
+    """Return content in a form JSON holds without changing a mapping's keys."""
+    if isinstance(node, list):
+        return [storable_content(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    if all(isinstance(key, str) for key in node) and set(node) != {_PAIRS}:
+        return {key: storable_content(item) for key, item in node.items()}
+    return {_PAIRS: [[key, storable_content(item)] for key, item in node.items()]}
+
+
+def restored_content(node: Any) -> Any:
+    """Return stored content with every mapping keyed as it was when stored."""
+    if isinstance(node, list):
+        return [restored_content(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    pairs = _stored_pairs(node)
+    if pairs is not None:
+        return {key: restored_content(item) for key, item in pairs}
+    restored = {key: restored_content(item) for key, item in node.items()}
+    if "param" in restored:
+        _retype_keys(restored)
+    return restored
+
+
+def _stored_pairs(node: dict[Any, Any]) -> list[list[Any]] | None:
+    """Return the pairs a mapping was written as, or None if it was not."""
+    pairs = node.get(_PAIRS)
+    if set(node) != {_PAIRS} or not isinstance(pairs, list):
+        return None
+    for pair in pairs:
+        usable = isinstance(pair, list) and len(pair) == 2
+        if not usable or not isinstance(pair[0], (str, int, float, bool)):
+            return None
+    return pairs
+
+
+def _retype_keys(attribute: dict[str, Any]) -> None:
+    """Give a stored attribute's value-keyed mappings the keys its type has.
+
+    Records written before mappings were stored as pairs hold every key as
+    text, so a number the device reports was no longer found in ``map`` once
+    Home Assistant had restarted. The declared ``data_type`` says what the
+    keys were; without one they are left as they are.
+    """
+    data_type = attribute.get("data_type")
+    for field in _VALUE_KEYED:
+        mapping = attribute.get(field)
+        if isinstance(mapping, dict):
+            attribute[field] = {
+                _typed_key(key, data_type): item for key, item in mapping.items()
+            }
+
+
+def _typed_key(key: Any, data_type: Any) -> Any:
+    """Read a text key as the data type its parameter declares."""
+    if not isinstance(key, str):
+        return key
+    try:
+        if data_type in INTEGER_DATA_TYPES:
+            return int(key)
+        if data_type == "float":
+            return float(key)
+    except ValueError:
+        return key
+    if data_type == "bool":
+        return _BOOLEAN_KEYS.get(key, key)
+    return key
 
 
 class ProfileStore:
@@ -85,7 +165,9 @@ class ProfileStore:
         for key, record in stored.items():
             content = record.get(KEY_CONTENT) if isinstance(record, dict) else None
             try:
-                validated = validate_profile(content, f"stored profile {key}")
+                validated = validate_profile(
+                    restored_content(content), f"stored profile {key}"
+                )
             except ProfileError as err:
                 _LOGGER.warning(
                     "Stored profile %s no longer passes the profile schema and is "
@@ -163,17 +245,12 @@ class ProfileStore:
 
     async def _save(self) -> None:
         """Write a snapshot, keeping the records the schema refused as they were."""
-        await self._store.async_save(
-            {
-                KEY_PRODUCTS: {
-                    key: dict(record)
-                    for key, record in (
-                        *self._rejected.items(),
-                        *self._products.items(),
-                    )
-                }
-            }
-        )
+        kept = {
+            key: {**record, KEY_CONTENT: storable_content(record[KEY_CONTENT])}
+            for key, record in self._products.items()
+        }
+        refused = {key: dict(record) for key, record in self._rejected.items()}
+        await self._store.async_save({KEY_PRODUCTS: {**refused, **kept}})
 
     @staticmethod
     def _candidate(content_hash: str, record: dict[str, Any]) -> ProductCandidate:

@@ -291,6 +291,30 @@ class TestLightReads:
         assert entity.color_mode == ColorMode.HS
         assert "unknown colour mode" in caplog.text
 
+    def test_a_mode_left_to_home_assistant_is_not_an_unknown_one(
+        self, coordinator: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Light Mode 0 is mapped to unknown on purpose; there is nothing to warn of."""
+        binding = _binding(
+            {
+                "state": _state(),
+                **_color(),
+                "color_temp_kelvin": _color_temp(),
+                "color_mode": _param(
+                    "color_mode",
+                    LIGHT_MODE,
+                    data_type="int",
+                    value_map={0: "unknown", 1: "hs", 2: "color_temp"},
+                ),
+            }
+        )
+        entity = _light(coordinator, binding, report={POWER: True})
+
+        _report(entity, **{LIGHT_MODE: 0})
+
+        assert entity.color_mode == ColorMode.HS
+        assert "colour mode" not in caplog.text
+
     def test_extra_attributes_are_exposed(self, coordinator: MagicMock) -> None:
         """Parameters with no HA equivalent stay visible as detail."""
         binding = _full_binding(

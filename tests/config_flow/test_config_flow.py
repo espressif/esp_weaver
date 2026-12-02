@@ -1450,7 +1450,10 @@ class TestLocalDiscovery:
 
         assert list(_options(result)) == [TEST_NODE_ID, "test_node_456"]
         placeholders = result["description_placeholders"]
-        assert placeholders["matched"].endswith(": 2")
+        # The asterisk of the product's title is escaped: the line is Markdown.
+        assert placeholders["matched"] == (
+            "Devices matching **Espressif › Switch-\\***: 2"
+        )
         # Nothing advertised nothing, so no Other device line is shown.
         assert placeholders["silent_note"] == ""
 
@@ -1488,7 +1491,7 @@ class TestLocalDiscovery:
         }
         placeholders = result["description_placeholders"]
         assert placeholders["matched"] == "Devices matching **acme › Bulb-A1**: 2"
-        assert placeholders["silent_note"].startswith("\n\nFound 1")
+        assert placeholders["silent_note"].endswith("provided): 1")
         assert "Other device" in placeholders["silent_note"]
 
     async def test_a_star_product_is_for_devices_reporting_the_star_model(
@@ -1552,7 +1555,7 @@ class TestLocalDiscovery:
         assert _options(result) == {"old": "Other device-1"}
         placeholders = result["description_placeholders"]
         assert placeholders["matched"].endswith(": 0")
-        assert placeholders["silent_note"].startswith("\n\nFound 1")
+        assert placeholders["silent_note"].endswith("provided): 1")
         assert "Other device" in placeholders["silent_note"]
 
     async def test_the_device_list_names_devices_after_the_product(
@@ -1644,7 +1647,8 @@ class TestDeviceSetup:
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == STEP_POP_INPUT
         # Called by its line in the list, the one name the user has seen.
-        assert result["description_placeholders"] == {"device_name": "Switch-*-1"}
+        # Escaped: the text it goes into is rendered as Markdown.
+        assert result["description_placeholders"] == {"device_name": "Switch-\\*-1"}
 
     async def test_sec1_firmware_built_without_a_pop_is_not_asked_for_one(
         self,
@@ -1742,7 +1746,8 @@ class TestDeviceSetup:
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == ABORT_SECURITY_UNKNOWN
         # Called by its line in the list, the one name the user has seen.
-        assert result["description_placeholders"] == {"device_name": "Switch-*-1"}
+        # Escaped: the text it goes into is rendered as Markdown.
+        assert result["description_placeholders"] == {"device_name": "Switch-\\*-1"}
         security.test_pop_connection.assert_not_awaited()
 
     async def test_a_device_reached_but_not_read_is_no_answer_either(
@@ -2587,6 +2592,36 @@ class TestSetupSummary:
         assert again["type"] is FlowResultType.FORM
         assert again["step_id"] == STEP_DEVICE_MISMATCH
         assert again["description_placeholders"] == result["description_placeholders"]
+
+    async def test_a_device_held_by_another_dialog_is_not_added_twice(
+        self,
+        hass: HomeAssistant,
+        own_config_dir: Path,
+        discovered: AsyncMock,
+        security: MagicMock,
+        node: MagicMock,
+    ) -> None:
+        """A second dialog that picks the device ends, and says why.
+
+        The first is waiting on its mismatch form, with the device's id taken.
+        """
+        _write_profile(own_config_dir, "bulb.yaml", _profile(model="A1"))
+        discovered.return_value = [_advertised(model="A1")]
+        first = await _select(
+            hass, await _at_device_list(hass, "acme", "local:bulb.yaml")
+        )
+        assert first["step_id"] == STEP_DEVICE_MISMATCH
+
+        second = await _select(
+            hass, await _at_device_list(hass, "acme", "local:bulb.yaml")
+        )
+
+        assert second["type"] is FlowResultType.ABORT
+        assert second["reason"] == "already_in_progress"
+        strings = json.loads(
+            Path("custom_components/esp_weaver/strings.json").read_text()
+        )
+        assert "already_in_progress" in strings["config"]["abort"]
 
     async def test_a_mismatch_can_be_replaced_without_reconnecting(
         self,
@@ -3524,6 +3559,10 @@ class TestMarkdownLiteral:
             markdown_literal("Espressif › Lightbulb-*") == "Espressif › Lightbulb-\\*"
         )
         assert markdown_literal("my_model") == "my\\_model"
+
+    def test_a_table_cell_is_not_ended_early(self) -> None:
+        """A device name with a bar in it stays in its cell of the update table."""
+        assert markdown_literal("Lamp | hall") == "Lamp \\| hall"
 
     def test_plain_text_is_unchanged(self) -> None:
         """Letters, digits, dashes and spaces need no escaping."""

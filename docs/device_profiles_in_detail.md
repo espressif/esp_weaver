@@ -262,7 +262,7 @@ discovery and the PoP.
 **Local discovery lists only that product's devices.** The firmware advertises
 its model in its mDNS TXT record - `model`, what `esp_rmaker_node_add_model`
 set - which the integration can read before any handshake. Firmware that set
-no model omits this field. (The record also carries `type`, the node type given to
+no model advertises its project name. (The record also carries `type`, the node type given to
 `esp_rmaker_node_init`; it is not used.) Everything on the network is narrowed
 to the devices the chosen product is for, so the user is not left to work out
 which one that is. Two things are checked, before the device is connected and
@@ -287,13 +287,14 @@ again after:
   for byte. A product naming `A1` is for that model and no other, which is
   exactly what tells a vendor's two lightbulbs (`A1`, `A2`) apart. `"*"` is a
   model like any other: Espressif's reference profiles name it, and are for
-  devices whose firmware reports it.
+  devices whose firmware reports it. Firmware that set no model reports its
+  project name, and is not listed under them.
 
 Device types are not part of these rules. They are settled once the device is
 connected and its configuration read, entity by entity: a device type the
 product declares but the device lacks builds nothing, and a device type the
-device reports but the product does not declare is listed as unknown in the
-summary.
+device reports but the product does not declare is named in the log as one
+the product does not declare.
 
 Each line is the product's name and model, numbered - `Light-A1-1`,
 `Light-A1-2`. Neither the node id, the address, the security level nor the
@@ -392,7 +393,7 @@ device that works must not change because something else did.
 After a file changes, the integration re-reads the folders and compares on
 start-up, when a device is added, when a Configure dialog is opened, and when
 `esp_weaver.reload` runs. Where a product's content differs from what the
-devices on it are bound to, a repair "`<label>` has a newer profile" appears
+devices on it are bound to, a repair "Product update available for `<label>`" appears
 under **Settings** → **System** → **Repairs**, naming every device on that
 product. Opening it shows, per device, how many entities it has now and how
 many it would have; confirming moves all of them to the new content in one go
@@ -484,7 +485,7 @@ file.
 | `name`, `icon`, `device_class`, `state_class`, `unit`, `display_precision`, `entity_category`, and under an attribute `param`, `bounds`, `scale`, `map`, `options`, `invert`, `properties`, `optional`, `auto_reset`, `alert`, `extra_attributes` | **Safe.** Entity id, history and automation references are kept; only attributes or behaviour change |
 | `key` or `platform` | **The entity is replaced.** These decide the `unique_id`, so the change deletes the entity and creates another: registry customisations and area assignment are lost |
 | Deleting an entity block; changing `param` to a name the device does not report without `optional: true`; changing `platform` to `none` | **The entity disappears.** Parameter names are matched exactly, and a missing required attribute drops the whole entity |
-| `model` | **An update.** The content hash covers `model` along with `devices` and `services` as written in the file (after the file validates), since it decides which devices the product is for; bound devices get a "newer profile" repair, and until they accept it they keep matching the old model. Schema defaults do not enter the hash |
+| `model` | **An update.** The content hash covers `model` along with `devices` and `services` as written in the file (after the file validates), since it decides which devices the product is for; bound devices get a "Product update available" repair, and until they accept it they keep matching the old model. Schema defaults do not enter the hash |
 | `product_label`, `product_labels`, `vendor_label`, `vendor_labels`, `vendor`, `product` | **Not an update.** Outside the content hash, so these never raise a repair. Changing `vendor` or `product` changes the product id, which is another product as far as bound devices are concerned |
 
 Do not change `key` once in use. Use `name` for the displayed name; several
@@ -609,15 +610,16 @@ Check in this order:
    Switch there if it is not the intended one.
 2. **Whether it is bound to the current content.** A device does not follow
    an edited file on its own; see [How an edit takes effect](#how-an-edit-takes-effect).
-   Confirm a "newer profile" repair if there is one.
+   Confirm a "Product update available" repair if there is one.
 3. **Whether the file is in the list.** If adding a device or opening Configure
    does not show it, it was not read: check it is under `<config>/esp_weaver/`,
    ends in `.yaml`/`.yml` and does not start with `.`; then look under
    **Settings** → **System** → **Repairs**, where a file that failed validation
    is reported with the error.
-4. **Whether the device type matches.** The summary after choosing lists the
-   device types the product does not declare, as does
-   `profiles.skipped.device_types`. Compare `type` with the firmware.
+4. **Whether the device type matches.** The log written when the product is
+   chosen names the device types the product does not declare, as does
+   `profiles.skipped.device_types` in the diagnostics. Compare `type` with
+   the firmware.
 5. **Whether the top-level keys are right.** Device types under `devices:`,
    service types under `services:`.
 6. **Encoding.** The file must be UTF-8. One re-saved in a local codepage by
@@ -628,8 +630,9 @@ Check in this order:
 
 ### Some entities are not created
 
-Most often a parameter name does not match. The summary after choosing lists
-the entities short of a parameter; the log shows it under `is not created`:
+Most often a parameter name does not match. With debug logging on, the log
+written when the product is chosen names the entities short of a parameter,
+under `is not created`:
 
 ```text
 Node 6055F9F91114: 'Ceiling Light' of esp.device.lightbulb needs 'Power222',
@@ -684,9 +687,8 @@ usually with its history.
 
 **Changing `name` changed nothing on screen.** Two possibilities. The `key` has
 a built-in translation, in which case the shown name comes from the translation
-and `name` is only the fallback; among the built-in keys, `light`,
-`binary_sensor` and the sensor and threshold keys are translated, `lightbulb`,
-`fan`, `switch` and others are not - search
+and `name` is only the fallback; every key the built-in profiles use is
+translated, a key of your own is not - search
 `custom_components/esp_weaver/translations/<language>.json` for
 `entity.<platform>.<key>.name`. Or what you meant to change is the device name,
 set from the device page's settings and unaffected by the profile. `name` also
@@ -747,11 +749,11 @@ Blocks under `services:` have the same structure.
 | `alert` | no | Fires an `esp_weaver_alert` event when `attribute` enters one of `levels`, and another when it leaves; see [Alert events](#alert-events). `attribute` must be declared under this entity's `attributes` or `extra_attributes`, or the file fails validation |
 | `threshold` | no | On a `number` only: `{ of, end }` names a sensor of the same device block and which end of its range (`min` or `max`) this number sets. The sensor fires an `esp_weaver_alert` event when its reading passes the number, and again when it comes back |
 
-`platform` takes one of 25 values: `alarm_control_panel`, `binary_sensor`,
+`platform` names one of 25 platforms: `alarm_control_panel`, `binary_sensor`,
 `button`, `climate`, `cover`, `date`, `datetime`, `event`, `fan`, `humidifier`,
 `lawn_mower`, `light`, `lock`, `media_player`, `number`, `remote`,
 `select`, `sensor`, `siren`, `switch`, `text`, `time`, `vacuum`,
-`valve`, `water_heater`, and `none` for no entity. Other values validate but are skipped silently when
+`valve`, `water_heater`; or it is `none`, for no entity. Other values validate but are skipped silently when
 resolving; see [Some entities are not created](#some-entities-are-not-created).
 
 ### Alert events
@@ -822,5 +824,4 @@ With only a parameter name the block collapses to one line: `state: "Power"`.
 | `type` / `ui_type` | no | RainMaker type annotations. Left out, taken from the device; otherwise must equal the device's |
 
 A field the profile states that differs from what the device reports leaves the
-entity out; the log names the field and both values, and the summary shown when
-the device is added lists the entity.
+entity out; the log names the entity, the field and both values.

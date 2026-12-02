@@ -18,16 +18,22 @@ __all__ = [
     "SIGNAL_BINDING_DISCOVERED",
     "SIGNAL_BINDING_REMOVED",
     "SIGNAL_CONNECTION_ERROR",
+    "SIGNAL_CONNECTION_MADE",
     "SIGNAL_PARAMS_UPDATE",
     "signal_binding_discovered",
     "signal_binding_removed",
     "signal_connection_error",
+    "signal_connection_made",
     "signal_params_update",
 ]
 
 # Sent with no arguments when a node's local-control client has lost its
 # connection. The coordinator answers it by scheduling a reconnection.
 SIGNAL_CONNECTION_ERROR: Final = f"{DOMAIN}_connection_error"
+
+# Sent with no arguments when a session to a node has been opened, whoever
+# opened it. The coordinator answers it by counting the node as available.
+SIGNAL_CONNECTION_MADE: Final = f"{DOMAIN}_connection_made"
 
 # Sent as ``(binding, initial_report)``: the resolved EntityBinding and the
 # device instance's current report, so the entity starts with known values.
@@ -44,6 +50,11 @@ SIGNAL_PARAMS_UPDATE: Final = f"{DOMAIN}_params_update"
 def signal_connection_error(node_id: str) -> str:
     """Return the connection-error signal for one node."""
     return f"{SIGNAL_CONNECTION_ERROR}_{node_id}"
+
+
+def signal_connection_made(node_id: str) -> str:
+    """Return the connection-made signal for one node."""
+    return f"{SIGNAL_CONNECTION_MADE}_{node_id}"
 
 
 def signal_binding_discovered(node_id: str) -> str:

@@ -4,6 +4,9 @@
 
 """Test the security_validator module."""
 
+import asyncio
+import threading
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -162,8 +165,38 @@ class TestDetectDeviceSecurity:
 
         result = await manager.detect_device_security("192.168.1.100", 8080)
 
+        # The close is handed to a worker thread and not waited for.
+        closed = threading.Event()
+        asyncio.get_running_loop().run_in_executor(None, closed.set)
+        assert await asyncio.to_thread(closed.wait, 5)
         mock_transport.close.assert_called_once()
         assert result == {"security_version": 0, "pop_required": False}
+
+    @pytest.mark.asyncio
+    async def test_a_close_that_blocks_does_not_stop_the_event_loop(
+        self, manager: ESPSecurityManager
+    ) -> None:
+        """Detection gives its answer while the connection is still closing.
+
+        Closing waits for a request still in flight, up to the HTTP timeout
+        when the device holds its answer back; nothing may wait with it.
+        """
+        release = threading.Event()
+        mock_transport = MagicMock()
+        mock_transport.close = MagicMock(side_effect=lambda: release.wait(3))
+        manager._local_ctrl.get_transport.return_value = mock_transport
+        manager._local_ctrl.version_info.return_value = {"sec_ver": 0}
+
+        # Timed rather than given a timeout: a blocked loop cannot fire one.
+        started = time.monotonic()
+        try:
+            result = await manager.detect_device_security("192.168.1.100", 8080)
+            took = time.monotonic() - started
+        finally:
+            release.set()
+
+        assert result == {"security_version": 0, "pop_required": False}
+        assert took < 1
 
 
 class TestAskDeviceSecurity:

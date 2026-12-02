@@ -641,14 +641,21 @@ def command_state(
     """
     state = commands.get(command)
     if state is None:
+        placeholders = {"entity": name, "node_id": node_id, "command": command}
+        if not commands:
+            # No list to give, and no word for an empty one that would read
+            # in every language.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="command_not_offered",
+                translation_placeholders=placeholders,
+            )
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="command_not_accepted",
             translation_placeholders={
-                "entity": name,
-                "node_id": node_id,
-                "command": command,
-                "accepted": ", ".join(sorted(commands.values())) or "nothing",
+                **placeholders,
+                "accepted": ", ".join(sorted(commands.values())),
             },
         )
     return state
@@ -660,7 +667,14 @@ class ESPWeaverMomentEntity(ESPWeaverBindingEntity, Generic[_MomentT]):
     A subclass supplies only the pair of conversions its type needs.
     """
 
-    _attr_native_value: _MomentT | None = None
+    # Declared without a default: Home Assistant caches `native_value` and
+    # drops the cache when `_attr_native_value` is assigned, and a default
+    # written on this class would hide that, so the first value would stay.
+    _attr_native_value: _MomentT | None
+
+    def _configure(self) -> None:
+        """Start with no value."""
+        self._attr_native_value = None
 
     def _parse(self, raw: Any) -> _MomentT | None:
         """Read a reported value as this platform's type, or None."""

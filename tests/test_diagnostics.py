@@ -340,7 +340,7 @@ class TestProfileFilesSection:
         assert len(problems) == 1
         assert problems[0]["kind"] == "invalid"
         assert problems[0]["file"].endswith("esp_weaver/mine.yaml")
-        assert "extra keys not allowed" in problems[0]["detail"]
+        assert "nope" in problems[0]["detail"]
 
 
 class TestDeviceDiagnostics:
