@@ -9,58 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Local control of ESP RainMaker Neo devices, found through the
-  `_esp_rmaker_ctrl._tcp` mDNS service and set up like classic RainMaker
-  devices.
-- Built-in profiles for RainMaker Neo beside the classic ones; a device is
-  bound to the profile for its SDK automatically.
-- Vendor profiles can be filed per SDK under `classic/` and `neo/`.
-- The `indexed` property and the `int64` data type in profiles, and a Network
-  Reset button, for RainMaker Neo devices.
-- The unit a RainMaker Neo device reports for a parameter is checked against
-  the unit its entity shows; where they differ the entity is not created and
-  the difference is logged.
-- Devices running Security1 without a PoP are added without the PoP step.
-- An icon for the `esp_weaver.reload` action.
+- Local control of ESP RainMaker Neo devices, with built-in Neo profiles and
+  per-SDK vendor directories (`classic/` and `neo/`).
+- Profile support for RainMaker Neo features (`indexed` properties, `int64`
+  values, unit validation, and Network Reset).
+- Automatic skip of the PoP step for Security1 devices without a PoP.
+- User guide and product profile / firmware mapping guides.
 
 ### Changed
 
-- Home Assistant 2026.11 compatibility: climate and water heater temperatures
-  and the device lookup no longer use deprecated APIs.
-- Built-in Espressif profiles moved to `device_profiles/espressif/classic/`;
+- Home Assistant 2026.11 compatibility (updated climate, water heater, and
+  device lookup APIs).
+- Built-in Espressif profiles moved under `device_profiles/espressif/classic/`;
   product IDs and content are unchanged.
-- The PoP step points to the ESP RainMaker Apps, which show the PoP on the
-  node details page.
-- Entities stay available for 5 seconds after a connection is lost, so a
-  session that only has to be reopened no longer shows as unavailable. An
-  action taken meanwhile reopens the session and is still sent.
-- A device that cannot be reached at its address is no longer logged as two
-  errors on every attempt; the warning that the connection failed remains.
+- Entities stay briefly available while a session reconnects, and actions
+  automatically reopen the session instead of being dropped.
+- Unreachable devices and busy sessions (such as when held by the ESP
+  RainMaker Apps) are logged as warnings instead of repeated errors.
 
 ### Fixed
 
-- A device that came back online staying unavailable for up to a minute; it
-  is reconnected as soon as it announces itself over mDNS.
-- Reconnection giving up after a single attempt; it now retries with growing
-  delays and again with every poll.
-- Actions being dropped without an error while the session was being
-  reopened, for example after one of the ESP RainMaker Apps had taken it over.
-- Entities staying unavailable after the connection had already been
-  restored.
-- Vendor and product lists showing internal IDs instead of names after a
-  choice, and names containing `*` being garbled.
-- Profile update repair applying the change before it was confirmed.
-- Non-ASCII text written to a device arriving as `\uXXXX` escapes.
-- The PoP of a device being written to the log while debug logging was
-  enabled.
-- Handling of invalid JSON parameters and out-of-range datetimes reported by
-  devices.
-- Inconsistent entity and product names in English and Simplified Chinese.
-- Date, time and datetime entities keeping the first value they showed after
-  the device reported, or was sent, another one.
-- A `map` or `state_when` keyed by numbers or booleans no longer matching
-  what the device reports once Home Assistant had restarted, which left a
-  light without its color mode and a select, lock or fan direction unknown.
+- Reconnection reliability: immediate reconnect on mDNS announcement, retry
+  backoff, and restored entity availability after recovery.
+- Entity behavior and persistence: date/time/datetime updates, numeric/boolean
+  `map` and `state_when` keys after restart, fan speed scaling, and non-ASCII
+  text encoding.
+- Setup and repair flows: non-blocking security probing, confirmation before
+  applying profile update repairs, Markdown escaping, and English/Simplified
+  Chinese naming consistency.
+- PoP redaction in debug logs, and handling of invalid JSON parameters and
+  out-of-range datetimes.
 
 ## [0.0.2] - 2026-10-15
 

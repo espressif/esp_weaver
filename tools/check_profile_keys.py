@@ -52,7 +52,7 @@ def profile_keys_by_type() -> dict[tuple[str, str], list[str]]:
     ]
     products, problems = scan_builtin(SOURCE_BUILTIN)
     for problem in problems:
-        print(f"!! {problem.path.relative_to(PROFILE_DIR)}: {problem.kind}")
+        print(f"error: {problem.path.relative_to(PROFILE_DIR)}: {problem.kind}")
     for candidate in products:
         if candidate.content is None or candidate.path is None:
             continue
@@ -151,7 +151,7 @@ def main() -> int:
         if repeated:
             failed = True
             print(
-                f"\n!! {filename} / {device_type} repeats a key; the entities overwrite each other:"
+                f"\nerror: {filename} / {device_type} repeats a key; the entities overwrite each other:"
             )
             for key in repeated:
                 print(f"    {key}")

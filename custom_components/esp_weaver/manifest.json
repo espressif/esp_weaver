@@ -16,5 +16,5 @@
   "requirements": [
     "protobuf>=6.31.0"
   ],
-  "version": "0.0.2"
+  "version": "0.0.3"
 }

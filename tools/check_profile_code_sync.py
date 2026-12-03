@@ -122,8 +122,8 @@ def main(argv: list[str] | None = None) -> int:
         print(line)
     if lines:
         print(
-            f"{len(lines)} module(s) differ between {args.integration} and "
-            f"{repository}; edit both copies, or run "
+            f"modules that differ between {args.integration} and {repository}: "
+            f"{len(lines)}; edit both copies, or run "
             "tools/check_profile_code_sync.py --sync and commit the repository"
         )
         return 1

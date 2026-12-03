@@ -157,12 +157,12 @@ def main() -> int:
     parser.add_argument("root", type=Path, help="repository root (holds vendors/)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
-        "--validate", action="store_true", help="judge the files only, write nothing"
+        "--validate", action="store_true", help="validate the files only; write nothing"
     )
     mode.add_argument(
         "--check",
         action="store_true",
-        help="verify the index is current, write nothing",
+        help="verify that the index is current; write nothing",
     )
     mode.add_argument(
         "--pull", type=int, help="build the index of this pull request's files"
@@ -178,10 +178,10 @@ def main() -> int:
     source = None
     if args.pull is not None:
         if not (args.repo and args.commit and args.output):
-            parser.error("--pull needs --repo, --commit and --output")
+            parser.error("--pull requires --repo, --commit and --output")
         source = IndexSource(args.pull, args.repo, args.commit)
     elif args.repo or args.commit or args.output:
-        parser.error("--repo, --commit and --output go with --pull")
+        parser.error("--repo, --commit and --output are valid only with --pull")
 
     try:
         text = render_index(build_index(args.root, source))
@@ -202,7 +202,7 @@ def main() -> int:
         return 0
 
     if args.validate:
-        print(f"{args.root / VENDORS_DIR}: every profile validates")
+        print(f"{args.root / VENDORS_DIR}: all profiles are valid")
         return 0
 
     target = args.root / INDEX_FILE

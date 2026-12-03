@@ -135,8 +135,8 @@ def main(argv: list[str] | None = None) -> int:
         print(line)
     if lines:
         print(
-            f"{len(lines)} file(s) differ between {repository} and "
-            f"{args.shipped}; run tools/check_shipped_profiles.py --sync"
+            f"files that differ between {repository} and {args.shipped}: "
+            f"{len(lines)}; run tools/check_shipped_profiles.py --sync"
         )
         return 1
     print("shipped profiles match the repository")
