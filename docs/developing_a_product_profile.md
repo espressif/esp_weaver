@@ -5,16 +5,19 @@
 This guide is for firmware developers writing a profile for their own
 product for the first time. On completion it yields a profile that can be
 used as written, and a basis for locating why an entity was not created
-as expected. How the integration treats a profile - how the list is
-assembled, how an edit takes effect, what changing each field does - is
+as expected. How the integration handles a profile - how the list is
+assembled, how an edit takes effect, the effect of changing each field - is
 specified in [Device profiles in detail](device_profiles_in_detail.md); what a file
 may legally contain is specified in the profile repository's
 [Profile format](https://github.com/espressif/esp-weaver-profiles/blob/master/docs/profile_format.md).
 
-A device running standard RainMaker firmware requires no profile: select
-the built-in Espressif product when adding it. A custom profile is
-required in two cases: the firmware declares a non-standard device type,
-or a parameter outside the specification is added to a standard device.
+A device that runs standard RainMaker firmware and has only one standard
+device type on its node requires no profile: select the built-in Espressif
+product when adding it. A custom profile is required in three cases: the
+firmware declares a non-standard device type; a parameter outside the
+specification is added to a standard device, or a standard parameter is
+renamed; or one node has several device types (each built-in product
+describes only one).
 
 ## Correspondence
 
@@ -24,14 +27,14 @@ Home Assistant entities.
 | Firmware side | Written in the profile | Home Assistant side |
 |---------------|------------------------|---------------------|
 | One node | One product profile | One device |
-| A device - built with `esp_rmaker_device_create()`, or a standard device helper such as `esp_rmaker_lightbulb_device_create()` - of type `esp.device.*` | One `- type:` block under `devices:` | A set of entities |
-| A parameter - a standard parameter helper such as `esp_rmaker_intensity_param_create()`, or `esp_rmaker_param_create()` | One attribute under an entity, its `param:` naming the parameter | One aspect of an entity (on/off, brightness, a number…) |
-| What the parameter looks like | The entity's `platform` decides what it becomes | light, switch, sensor, number… |
+| A device of type `esp.device.*`, created with `esp_rmaker_device_create()` or a standard device function such as `esp_rmaker_lightbulb_device_create()` | One `- type:` block under `devices:` | A set of entities |
+| A parameter, created with a standard parameter function such as `esp_rmaker_intensity_param_create()` or with `esp_rmaker_param_create()` | One attribute under an entity, its `param:` naming the parameter | One aspect of an entity (such as on/off, brightness or a number) |
+| The shape of the parameter | The entity's `platform` determines the entity type | For example light, switch, sensor or number |
 
 Terminology used in this guide:
 
 - **Product**: one hardware product. `vendor` and `product` together form
-  its id; `model` is the model the device reports. A device is bound to
+  its ID; `model` is the model the device reports. A device is bound to
   exactly one product.
 - **Device type (`type`)**: the category name the firmware declares for a
   device, such as `esp.device.lightbulb`. A device type is not a Home
@@ -65,21 +68,22 @@ wherever they disagree, the corresponding entity is not created.
 | Check | Where in the firmware | In the profile |
 |-------|-----------------------|----------------|
 | Model | `esp_rmaker_node_add_model(node, "L3")`, before `esp_rmaker_start()` so it reaches the mDNS record | Top-level `model: "L3"`, byte for byte |
-| Device type | A standard device helper fixes it: `esp_rmaker_lightbulb_device_create("Light", NULL, false)` reports `esp.device.lightbulb`; a device of your own passes its type to `esp_rmaker_device_create()` | `- type: esp.device.lightbulb` |
+| Device type | Fixed by a standard device function: `esp_rmaker_lightbulb_device_create("Light", NULL, false)` reports `esp.device.lightbulb`; a custom device passes its type to `esp_rmaker_device_create()` | `- type: esp.device.lightbulb` |
 | Instance name | Its first argument, `"Light"`; only needed with several devices of one type | The device block's `name:` (optional) |
-| Parameter name | A standard parameter helper's name, e.g. `esp_rmaker_intensity_param_create(ESP_RMAKER_DEF_INTENSITY_NAME, ...)` is `"Intensity"`; a parameter of your own is named in `esp_rmaker_param_create("Intensity", ...)` | The attribute's `param: "Intensity"` |
+| Parameter name | The name used by a standard parameter function, for example `esp_rmaker_intensity_param_create(ESP_RMAKER_DEF_INTENSITY_NAME, ...)` is `"Intensity"`; a custom parameter is named in `esp_rmaker_param_create("Intensity", ...)` | The attribute's `param: "Intensity"` |
 | Parameter shape | Data type, read/write flags, bounds, valid values | `data_type`, `properties`, `bounds`, `options` - written values must agree with the firmware |
 
 The six fields under an attribute that describe the parameter's shape -
 `type`, `data_type`, `ui_type`, `properties`, `bounds` and `options` -
-admit a simplified form. **Left out, each is taken from what the firmware
-reports; written, it must agree with the firmware, or the entity is not
+may be omitted. **If omitted, each is taken from what the firmware
+reports; if written, it must agree with the firmware, or the entity is not
 created.** A first profile should therefore state only `param` and leave
-the six empty, which minimises the surface for disagreement. No other
-field works this way: `platform`, `name`, `key` and `param` are required
-outright; `optional` defaults to `false`; leaving out `scale` or `map`
-means no conversion; an entity's `unit` or `device_class` left out is
-simply unset.
+the six empty, which minimises the risk of disagreement. No other
+field works this way: `platform`, `name`, `key` and `param` are required; `optional` defaults to `false`; leaving out `scale` or `map`
+means no conversion; an entity's `device_class`, if omitted, is not set. `unit`
+is the one exception among the entity's own fields: where the firmware reports
+a unit for the parameter (ESP RainMaker Neo), a written `unit` must be that
+unit; see the [entity block](device_profiles_in_detail.md#entity-block).
 
 The `Name` parameter requires no entity: the integration uses it as the
 device name.
@@ -100,9 +104,9 @@ esp_rmaker_node_add_model(node, "L3");
  * Name and Power come with it, under the default names */
 light_device = esp_rmaker_lightbulb_device_create("Light", NULL, false);
 
-/* A standard parameter: the helper already carries the type and the
+/* A standard parameter: the function already carries the type and the
  * 0-100 bounds, and ESP_RMAKER_DEF_INTENSITY_NAME is "Intensity".
- * A parameter of your own uses esp_rmaker_param_create(), with
+ * A custom parameter uses esp_rmaker_param_create(), with
  * esp_rmaker_param_add_bounds() / esp_rmaker_param_add_ui_type()
  * as needed. */
 esp_rmaker_device_add_param(light_device,
@@ -111,7 +115,7 @@ esp_rmaker_device_add_param(light_device,
 esp_rmaker_node_add_device(node, light_device);
 ```
 
-The profile, a complete working file:
+The corresponding profile, a complete working file:
 
 ```yaml
 version: 1
@@ -148,20 +152,21 @@ devices:
 
 The top-level fields:
 
-- `vendor` / `product` are the id: lowercase letters, digits, `_`, `-`,
-  `.` only, and never changed once published. Names for display go in the
-  labels, never in the id.
+- `vendor` / `product` are the ID: lowercase letters, digits, `_`, `-`,
+  `.` only, and must not be changed once published. Display names belong in the
+  labels, not in the ID.
 - `vendor_label` / `product_label` are the default display names, in
-  whatever language you write them; `*_labels` add translations keyed by
-  Home Assistant language code (`en`, `zh-Hans`, `zh-Hant`, …). All four
-  labels are optional - the id itself is shown when absent - but a real
-  product should carry them.
+  any language; `*_labels` add translations keyed by
+  Home Assistant language code (such as `en`, `zh-Hans` or `zh-Hant`). All four
+  labels are optional - the ID itself is shown when absent - but a production
+  product should provide them.
 - `model` is required and compared byte for byte against what the device
-  reports. The built-in files name `"*"` because they are for the reference
-  firmware; your own product names its own model, never `"*"`.
+  reports. The built-in files declare `"*"` because they are for the reference
+  firmware; your own product declares its own model, not `"*"`.
 
-Adding this device and selecting `acme/bulb` creates two entities: the
-light (on/off) and Light Intensity (a slider). A parameter the firmware
+Adding this device and selecting `acme/bulb` creates two entities from this
+file: the light (on/off) and Light Intensity (a slider); the shared services
+the firmware enables, such as Reboot, add their own. A parameter the firmware
 reports but the profile does not declare produces no entity, and no error
 is reported.
 
@@ -174,7 +179,7 @@ definitions, as follows:
 1. **Copy an existing definition.** For every device type the node reports,
    the file named after the type under
    `custom_components/esp_weaver/device_profiles/espressif/classic/`
-   (`lightbulb.yaml`, `switch.yaml`, …) holds the block for it - under
+   (for example `lightbulb.yaml` or `switch.yaml`) holds the block for it - under
    `espressif/neo/` (same file names) for ESP RainMaker Neo
    firmware, which reports some parameters differently; copy its
    whole `- type: ...` block under `devices:` in the file, one block per
@@ -186,12 +191,13 @@ definitions, as follows:
    kept whole: a file that declares only the added entity loses every
    entity the block originally produced.
 3. **Place the file and select the product.** Put the file in the
-   `esp_weaver/` folder under the configuration directory (next section)
+   `esp_weaver/` folder under the configuration directory (see
+   [Placement and first verification](#placement-and-first-verification))
    and select the product when adding the device.
 
 Parameter names defined by the RainMaker specification should be used
 wherever one applies. A custom parameter name is recognised by neither
-the phone app nor the built-in profiles, so a device using one depends
+the ESP RainMaker Apps nor the built-in profiles, so a device using one depends
 on the custom profile in every environment.
 
 ## Choosing an entity type for a custom parameter
@@ -202,8 +208,8 @@ type from this table:
 
 | Parameter shape | platform | attribute | Notes |
 |-----------------|----------|-----------|-------|
-| Read/write on-off, wanted as a switch | `switch` | `state` | A light's switch goes with the light: `light`'s `state` |
-| Read-only on-off (door contact, motion) | `binary_sensor` | `state` | Add `device_class` to say what it senses |
+| Read/write on-off, used as a switch | `switch` | `state` | A light's switch belongs to the light entity: use the `state` of `light` |
+| Read-only on-off (door contact, motion) | `binary_sensor` | `state` | Add `device_class` to state what it senses |
 | Read-only number or state text (temperature, battery, current mode) | `sensor` | `state` | `device_class` and `unit` for numbers; `device_class: enum` for text |
 | Read/write number (threshold, delay, intensity) | `number` | `value` | `bounds` gives the range and step |
 | Read/write, one of a few fixed values | `select` | `state` | Write `options`, or leave them to the firmware's valid values |
@@ -212,7 +218,7 @@ type from this table:
 
 Complete device types - lights, air conditioners, covers - must not be
 assembled from this table; the built-in definition block should be
-reused instead. Its attribute names (a light's `brightness`, `hue`, …)
+reused instead. Its attribute names (such as a light's `brightness` and `hue`)
 are fixed by the specification, and reusing the block avoids omissions
 and misspellings.
 
@@ -220,17 +226,20 @@ The attribute name (`state`, `value`, `press`) is internal to the profile
 and must be one of these; the firmware's parameter name goes after
 `param`. Do not confuse the two.
 
-A parameter only some models report takes `optional: true`; models without
+A parameter only some models report should be marked `optional: true`; models without
 it skip that attribute and keep the rest of the entity. Without the mark, a
-missing parameter costs the whole entity.
+missing parameter causes the whole entity not to be created.
 
 ## Placement and first verification
 
 The file is placed in the `esp_weaver/` folder under the configuration
 directory - `\\homeassistant\config\esp_weaver\` over Samba. File names and
-subfolders play no part; which vendor a file is listed under is decided by
-the `vendor` it declares. Three placement methods are equivalent: copy
-the file, upload it on the first step of adding the integration, or give
+subfolder names have no meaning; which vendor a file is listed under is decided by the `vendor`
+it declares. Folders matter only when a product needs one file for ESP RainMaker devices and another
+for ESP RainMaker Neo devices: place them in `esp_weaver/<vendor>/classic/` and
+`esp_weaver/<vendor>/neo/`, as described under
+[Placing the file](device_profiles_in_detail.md#placing-the-file). Three placement methods are equivalent: copy
+the file, upload it on the first step of adding the integration, or pass
 `esp_weaver.reload` a `url`. Reaching the configuration directory is
 covered in the detailed guide under
 [Reaching the configuration directory](device_profiles_in_detail.md#reaching-the-configuration-directory).
@@ -242,7 +251,7 @@ device. First verification should proceed in this order:
    device, and enter the PoP shown on the node details page in the
    ESP RainMaker Apps.
 2. **Read what the flow wrote to the log when it completed**, with debug
-   logging on. It states
+   logging enabled. It states
    how many entities were created, which were not, and which device types
    the profile does not declare; it is the primary basis for comparison.
 3. **Where an entity does not match, download diagnostics**: on the
@@ -266,19 +275,22 @@ what is wrong and where. The file must be UTF-8.
 
 | Symptom | Cause |
 |---------|-------|
-| An entity was not created, with no error reported | `param` or `type` does not match the value the firmware reports, including case. Compare `profiles.reported` in diagnostics |
+| An entity was not created, with no error reported | `param` is not the parameter name the firmware reports, including case. Compare `profiles.reported` in diagnostics |
+| An entity was not created, and the log has an error with `the profile and the device disagree` | A written `type`, `data_type`, `ui_type`, `properties`, `bounds`, `options` or `unit` differs from what the firmware reports. Correct it or omit it |
 | The device does not appear in the device list | The firmware advertises a different `model` than the profile declares - its project name, when it sets none - so the device is not listed. Firmware without the `model` TXT record is listed as Other device |
 | The file was changed and the device did not change | The update has not been confirmed under **Repairs**, or the product not re-selected in **Configure** |
 | Only the added entity was declared and the original entities are missing | A device is resolved against this one file only; what it does not declare is not supplied from elsewhere |
-| A rename changed the entity id and its history was lost | `key` was changed instead of the display name. Rename with `name`; `key` must not be changed |
+| A rename changed the entity ID and its history was lost | `key` was changed instead of the display name. Rename with `name`; `key` must not be changed |
 
 ## Next steps
 
 - **To publish the profile for all users**: submit it by pull request to
   [`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles),
-  as `vendors/<vendor>/<product>.yaml`. The repository's README specifies
-  the submission and review requirements.
+  as `vendors/<vendor>/classic/<product>.yaml` for ESP RainMaker devices or
+  `vendors/<vendor>/neo/<product>.yaml` for ESP RainMaker Neo devices; a product for both
+  has a file in each. The repository's README specifies the submission and review
+  requirements.
 - **For every value a field may take**: the [Field reference](device_profiles_in_detail.md#field-reference).
-- **For the complete treatment by the integration**: [Device profiles in detail](device_profiles_in_detail.md) -
+- **For how the integration handles a profile in full**: [Device profiles in detail](device_profiles_in_detail.md) -
   the list's assembly rules, how edits take effect, troubleshooting by
   symptom.

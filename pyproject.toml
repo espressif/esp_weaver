@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "esp_weaver"
-version = "0.0.2"
+version = "0.0.3"
 description = "Home Assistant integration for ESP devices over local control"
 requires-python = ">=3.13.2"
 license = {text = "Apache-2.0"}
@@ -313,8 +313,8 @@ convention = "google"
 property-decorators = ["propcache.api.cached_property"]
 
 # =============================================================================
-# Pylint Configuration (Optional - HA Core uses ruff, not pylint)
-# This is an informational check only (allow_failure: true in CI)
+# Pylint Configuration (HA Core uses ruff, not pylint)
+# CI runs it beside ruff and fails on any message
 # =============================================================================
 
 [tool.pylint.main]

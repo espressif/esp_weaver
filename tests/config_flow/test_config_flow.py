@@ -1686,12 +1686,12 @@ class TestDeviceSetup:
         """Older firmware is ``Other device-1`` here too, never its node id."""
         discovered.return_value = [
             _advertised("new", "10.0.0.1"),
-            _advertised("6055F9F91114", "10.0.0.2", model=None),
+            _advertised("A1B2C3D4E5F6", "10.0.0.2", model=None),
         ]
         security.ask_device_security.return_value = 1
 
         result = await _select(
-            hass, await _at_device_list(hass), node_id="6055F9F91114"
+            hass, await _at_device_list(hass), node_id="A1B2C3D4E5F6"
         )
 
         assert result["step_id"] == STEP_POP_INPUT

@@ -2,9 +2,9 @@
 # =============================================================================
 # This file is not a product. It is the default mapping of the 10
 # esp.service.* every RainMaker firmware shares. Whichever product profile the
-# user picks for a device, this layer is loaded as the baseline for services;
+# user selects for a device, this layer is loaded as the baseline for services;
 # where a product profile declares the same service type itself, the product
-# profile wins.
+# profile takes precedence.
 # The authority for each service and the parameter-name conflicts resolved are
 # in vendors/espressif/CONVENTIONS.md of the esp-weaver-profiles repository.
 # =============================================================================
@@ -39,14 +39,15 @@ services:
             properties: [read, write]
       # Present only when the firmware enables CONFIG_ESP_RMAKER_TIME_CURRENT_TIME_PARAM.
       # No entity: although marked read, the firmware uses this parameter only
-      # as input—esp_rmaker_time_add_service() creates it with a fixed
+      # as input: esp_rmaker_time_add_service() creates it with a fixed
       # initial value of 0, the callback calls settimeofday() on a received
       # value, and nothing ever writes the current time back into it (see
       # esp_rmaker_time_service.c). Reading it is therefore always 0, and a
-      # sensor would only hang a constant 0 in HA. Setting the clock of an
-      # offline device is an operations action with no HA entity domain; use a
-      # service call to write the parameter directly when needed.
-      # RainMaker Neo has the parameter under
+      # sensor would only show a constant 0 in Home Assistant. Setting the clock
+      # of an offline device is a maintenance action with no Home Assistant
+      # entity domain; use a service call to write the parameter directly when
+      # needed.
+      # ESP RainMaker Neo has the parameter under
       # CONFIG_ESP_RMAKER_NEO_TIME_CURRENT_TIME_PARAM, as an int64 that reports
       # the clock reading after a write. It has no entity there either, for
       # the second reason; the data type below is the classic SDK's and, with
@@ -77,11 +78,11 @@ services:
             type: esp.param.reboot
             data_type: bool
             properties: [read, write]
-      # Deliberately no device_class: HA button has only identify / restart /
-      # update. A factory reset wipes all configuration and is not a restart;
-      # marking it restart would make the UI and voice assistants treat it as
-      # an ordinary reboot button, with the risk of wiping the device by
-      # accident.
+      # Deliberately no device_class: the Home Assistant button has only
+      # identify / restart / update. A factory reset erases all configuration
+      # and is not a restart; marking it restart would make the UI and voice
+      # assistants treat it as an ordinary reboot button, with the risk of
+      # erasing the device unintentionally.
       - platform: button
         name: "Factory Reset"
         key: factory_reset
@@ -93,8 +94,8 @@ services:
             data_type: bool
             properties: [read, write]
       # Deliberately no device_class: as above, clearing Wi-Fi credentials is
-      # not a restart (the device drops off the network and needs provisioning).
-      # This is the name classic RainMaker gives the parameter.
+      # not a restart (the device leaves the network and needs provisioning).
+      # This is the name ESP RainMaker gives the parameter.
       - platform: button
         name: "Wi-Fi Reset"
         key: wifi_reset
@@ -105,8 +106,8 @@ services:
             type: esp.param.wifi-reset
             data_type: bool
             properties: [read, write]
-      # The same action under the name RainMaker Neo gives the parameter. A
-      # device reports one of the two names, so it gets one of the two buttons.
+      # The same action under the name ESP RainMaker Neo gives the parameter. A
+      # device reports one of the two names, so it has one of the two buttons.
       - platform: button
         name: "Network Reset"
         key: network_reset
@@ -120,8 +121,10 @@ services:
 
   # ---------------------------------------------------------------------------
   # OTA  ESP_RMAKER_SERVICE_OTA
-  #   Default RainMaker params Status / Info / URL (ESP_RMAKER_DEF_OTA_*_NAME).
-  #   No HA entities—updates via RainMaker/cloud; fw_version still on device info.
+  #   Default RainMaker parameters Status / Info / URL
+  #   (ESP_RMAKER_DEF_OTA_*_NAME). No Home Assistant entities: updates are
+  #   delivered through the RainMaker cloud; fw_version is still shown in the
+  #   device information.
   # ---------------------------------------------------------------------------
   - type: esp.service.ota
     entities:
@@ -155,8 +158,8 @@ services:
 
   # ---------------------------------------------------------------------------
   # Schedule  ESP_RMAKER_SERVICE_SCHEDULE
-  #   An array managed by the RainMaker app / cloud; HA uses automations
-  #   instead, so no entity.
+  #   An array managed by the ESP RainMaker Apps / cloud; Home Assistant uses
+  #   automations instead, so no entity.
   # ---------------------------------------------------------------------------
   - type: esp.service.schedule
     entities:
@@ -172,8 +175,8 @@ services:
 
   # ---------------------------------------------------------------------------
   # Scenes  ESP_RMAKER_SERVICE_SCENES
-  #   An array managed by the RainMaker app / cloud, like Schedules; HA has
-  #   its own scenes, so no entity.
+  #   An array managed by the ESP RainMaker Apps / cloud, like Schedules; Home
+  #   Assistant has its own scenes, so no entity.
   # ---------------------------------------------------------------------------
   - type: esp.service.scenes
     entities:
@@ -189,8 +192,9 @@ services:
 
   # ---------------------------------------------------------------------------
   # Local control  ESP_RMAKER_SERVICE_LOCAL_CONTROL
-  #   Local discovery / provisioning credentials; internal service, no HA entity.
-  #   RainMaker Neo adds a read-only string "Username"
+  #   Local discovery / provisioning credentials; internal service, no Home
+  #   Assistant entity.
+  #   ESP RainMaker Neo adds a read-only string "Username"
   #   (esp.param.local_control_username) when the security version is 2. It is
   #   not listed: a parameter no profile declares gets no entity.
   # ---------------------------------------------------------------------------
@@ -217,7 +221,8 @@ services:
 
   # ---------------------------------------------------------------------------
   # User authentication  ESP_RMAKER_SERVICE_USER_AUTH
-  #   The user-device association flow; internal service, no HA entity.
+  #   The user-device association flow; internal service, no Home Assistant
+  #   entity.
   # ---------------------------------------------------------------------------
   - type: esp.service.rmaker-user-auth
     entities:
@@ -251,7 +256,7 @@ services:
 
   # ---------------------------------------------------------------------------
   # Groups  ESP_RMAKER_SERVICE_GROUPS
-  #   Node group identifier; internal service, no HA entity.
+  #   Node group identifier; internal service, no Home Assistant entity.
   # ---------------------------------------------------------------------------
   - type: esp.service.groups
     entities:
@@ -268,7 +273,7 @@ services:
   # ---------------------------------------------------------------------------
   # RainMaker controller  ESP_RMAKER_SERVICE_RM_CONTROLLER
   #   When the node acts as a controller it subscribes to the group topic by
-  #   GroupID; internal service, no HA entity.
+  #   GroupID; internal service, no Home Assistant entity.
   #   Uses the same parameter type as esp.service.groups; each of the two
   #   services holds its own copy.
   # ---------------------------------------------------------------------------

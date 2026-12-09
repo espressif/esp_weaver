@@ -224,4 +224,4 @@ class TestTheToolNeedsNoHomeAssistant:
         )
 
         assert result.returncode == 0, result.stderr
-        assert "every profile validates" in result.stdout
+        assert "all profiles are valid" in result.stdout

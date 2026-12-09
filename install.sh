@@ -88,7 +88,7 @@ echo "✓ ESP-Weaver installation completed!"
 echo ""
 echo "Next steps:"
 echo "  1. Restart Home Assistant"
-echo "  2. Go to Settings → Devices & Services → Add Integration"
+echo "  2. Go to Settings → Devices & services → Add integration"
 echo "  3. Search for 'ESP-Weaver' and follow the setup wizard"
 echo ""
 exit 0
