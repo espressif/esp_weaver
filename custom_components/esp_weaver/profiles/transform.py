@@ -13,7 +13,7 @@ import logging
 from typing import Any
 
 from ..helpers.once import log_once
-from .schema import AttributeSpec
+from .schema import INTEGER_DATA_TYPES, AttributeSpec
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -159,6 +159,16 @@ def _target_is_integral(
     return abs(ha_range[1] - ha_range[0]) >= abs(device_range[1] - device_range[0])
 
 
+def _whole(value: Any) -> int:
+    """Return a value as a whole number, as it is where it already is one.
+
+    Not by way of a float: an ``int64`` can be wider than a float holds exactly.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return int(round(float(value)))
+
+
 def _coerce(spec: AttributeSpec, value: Any) -> Any:
     """Force a value into the parameter's declared data type."""
     if spec.data_type is None or value is None:
@@ -167,8 +177,8 @@ def _coerce(spec: AttributeSpec, value: Any) -> Any:
     try:
         if spec.data_type == "bool":
             return bool(value)
-        if spec.data_type == "int":
-            return int(round(float(value)))
+        if spec.data_type in INTEGER_DATA_TYPES:
+            return _whole(value)
         if spec.data_type == "float":
             return float(value)
         if spec.data_type == "string":

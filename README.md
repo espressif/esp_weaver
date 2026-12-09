@@ -28,6 +28,7 @@ ESP-Weaver is a Home Assistant integration for controlling and managing IoT devi
 - **State Polling**: Device state is read over HTTP every 60 seconds, and at once when a write goes wrong; the firmware does not push updates to Home Assistant
 - **Security Modes**: Supports ESP Local Control Sec0 (unencrypted), Sec1 (PoP + AES-CTR), and Sec2 (SRP6a + AES-GCM)
 - **Auto Reconnection**: Device online status detection with automatic connection recovery
+- **RainMaker Neo**: Devices running ESP RainMaker Neo firmware with local control are found and set up the same way; the integration tells the two apart by the mDNS service the device advertises
 
 ### Common
 
@@ -184,6 +185,8 @@ Profiles you placed in `<config>/esp_weaver/` are not touched; delete that direc
 
 Local control mode requires devices to run ESP RainMaker firmware with local control enabled (`CONFIG_ESP_RMAKER_LOCAL_CTRL_AUTO_ENABLE`, which is off in RainMaker by default; firmware without it does not advertise local control at all). The [esp-rainmaker](https://github.com/espressif/esp-rainmaker) examples - `led_light` first of all - already enable it in their `sdkconfig.defaults`, and are written with the standard RainMaker APIs (the `esp_rmaker_*` calls used in [Developing a product profile](docs/developing_a_product_profile.md)).
 
+A device running ESP RainMaker Neo firmware is supported as well, once its firmware has started Neo's local control service; it then advertises `_esp_rmaker_ctrl._tcp` and is added through the same steps. The sections below describe the classic ESP RainMaker examples.
+
 #### Supported Targets (Local Control)
 
 | ESP32 | ESP32-C2 | ESP32-C3 | ESP32-C5 | ESP32-C6 | ESP32-C61 | ESP32-S3 |
@@ -230,7 +233,10 @@ These are ordinary ESP RainMaker examples: build and flash them with ESP-IDF as 
 2. Select the target device from the list. Devices whose advertised model is
    the product's chosen in the previous step are listed as
    `<product>-<model>-<n>`; firmware that advertises no model (ESP RainMaker
-   before the `model` TXT record) is listed after them as `Other device-<n>`.
+   or ESP RainMaker Neo firmware without the `model` TXT record) is listed
+   after them as `Other device-<n>`. The list does not show which SDK a device is built
+   on; the integration knows from the mDNS service the device advertises, and
+   checks the device against the product's profile for that SDK.
    What the device is made of is settled entity by entity once connected
 3. If the device has security mode enabled (Sec1 or Sec2), enter Proof of Possession (PoP) credentials
 
@@ -281,10 +287,16 @@ matched is covered in the guide under
 
 ### The built-in products
 
-Espressif ships 35 files under `device_profiles/espressif/`, one per useful
-known device type and named after it (19 RainMaker standard types and 16
-extension types), plus `service_layer.yaml`, the shared service layer every
-product gets. `esp.device.other` and `esp.device.thread-br` are omitted
+Espressif ships 35 files under `device_profiles/espressif/classic/`, one per
+useful known device type and named after it (19 RainMaker standard types and
+16 extension types), plus `service_layer.yaml`, the shared service layer every
+product gets. These are for ESP RainMaker devices. The same 35 types are
+shipped again under `device_profiles/espressif/neo/` for ESP RainMaker Neo
+devices, which report some parameters differently; the files have the same
+names and the same product ids, and only the directory tells them apart.
+Each type is one line of the product list: the integration tells which SDK a
+device is built on from the mDNS service it advertises, and the device
+picked is bound to the file for its SDK. `esp.device.other` and `esp.device.thread-br` are omitted
 because neither has an entity mapping; a real product using the former needs
 its own profile. Each shipped file declares exactly one type, so a node of
 several types - the esp-rainmaker `multi_device` example, say - needs a
@@ -354,7 +366,8 @@ and a complete field reference.
 ## Known Limitations
 
 - **Discovery is mDNS only.** A device is added from the list the integration
-  discovers on the local network (`_esp_local_ctrl._tcp.local.`); there is no
+  discovers on the local network (`_esp_local_ctrl._tcp.local.`, or
+  `_esp_rmaker_ctrl._tcp.local.` for RainMaker Neo); there is no
   field for an IP address or host name. Home Assistant and the device have to
   be on the same network segment, or mDNS has to be relayed across them.
 - **One product per device.** A device is bound to exactly one profile. A node
@@ -377,7 +390,8 @@ and a complete field reference.
 ## Troubleshooting
 
 **No ESP devices found on the network.** The device is not advertising
-`_esp_local_ctrl._tcp` where Home Assistant can hear it. Check that the
+`_esp_local_ctrl._tcp` (`_esp_rmaker_ctrl._tcp` for RainMaker Neo) where
+Home Assistant can hear it. Check that the
 firmware has local control enabled, that the device has joined the Wi-Fi
 network, and that it is on the same network segment as Home Assistant (or
 that mDNS is relayed between them). Wait a few seconds after the device
@@ -438,6 +452,8 @@ This integration follows a layered architecture adhering to the single responsib
 ├─────────────────────────────────────────────────────────────┤
 │  iot/client/client.py (ESPLocalCtrlClient)                  │
 │  └── ESP Local Control protocol                             │
+│  iot/client/neo_client.py (RMakerNeoClient)                 │
+│  └── RainMaker Neo local control protocol                   │
 ├─────────────────────────────────────────────────────────────┤
 │  iot/managers/ (Manager Classes)                            │
 │  ├── DeviceRegistry      - Device state registry            │
@@ -460,6 +476,7 @@ This integration follows a layered architecture adhering to the single responsib
 | **PropertyManager** | `iot/managers/property_manager.py` | Property operations, event dispatching |
 | **DeviceDiscoveryManager** | `iot/managers/entity_discovery.py` | Configuration parsing, entity discovery |
 | **ESPLocalCtrlClient** | `iot/client/client.py` | Protocol-level local device communication |
+| **RMakerNeoClient** | `iot/client/neo_client.py` | The same for a RainMaker Neo device: its own endpoints, read and written request by request |
 
 ## References
 

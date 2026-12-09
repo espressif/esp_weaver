@@ -221,6 +221,27 @@ class TestAskDeviceSecurity:
         manager._local_ctrl.version_info.return_value = {"sec_ver": 0}
         assert await manager.ask_device_security("192.168.1.100", 8080) == 0
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("version", "required"),
+        [
+            ({"sec_ver": 1, "cap": ["no_pop"]}, False),
+            ({"sec_ver": 1, "cap": []}, True),
+            ({"cap": ["no_sec"]}, False),
+            (None, True),
+        ],
+        ids=["sec1 without a PoP", "sec1", "sec0", "did not answer"],
+    )
+    async def test_whether_a_pop_is_wanted_is_what_the_device_said(
+        self, manager: ESPSecurityManager, version: object, required: bool
+    ) -> None:
+        """Firmware built without a PoP says so; a silent device is taken to want one."""
+        manager._local_ctrl.version_info.return_value = version
+
+        await manager.ask_device_security("192.168.1.100", 8080)
+
+        assert manager.pop_required("192.168.1.100", 8080) is required
+
 
 class TestPopConnection:
     """Test test_pop_connection method."""

@@ -5,7 +5,8 @@
 """Builds the ``index.json`` of the profile repository.
 
 The profile repository (``espressif/esp-weaver-profiles``) holds one YAML per
-product under ``vendors/<vendor>/<product>.yaml`` and nothing else the
+product and RainMaker SDK under ``vendors/<vendor>/classic/<product>.yaml``
+and ``vendors/<vendor>/neo/<product>.yaml``, and nothing else the
 integration reads except the index this writes. The index is what the
 integration downloads to show the list, so it carries everything the list
 needs - vendor, product, label, model, category - and the content hash the
@@ -78,11 +79,15 @@ _import_without_home_assistant()
 
 from custom_components.esp_weaver.profiles.index import (  # noqa: E402
     INDEX_FILE,
+    PROFILE_PATH_SHAPE,
     VENDORS_DIR,
     IndexSource,
     index_document,
     index_products,
     render_index,
+)
+from custom_components.esp_weaver.profiles.product import (  # noqa: E402
+    PROFILE_GROUPS,
 )
 from custom_components.esp_weaver.profiles.schema import (  # noqa: E402
     YAML_SUFFIXES,
@@ -90,23 +95,38 @@ from custom_components.esp_weaver.profiles.schema import (  # noqa: E402
 )
 
 
+def _yaml_files(directory: Path, shown: str) -> list[Path]:
+    """Return the product files in a group ``directory``; it may hold no directory."""
+    files: list[Path] = []
+    for path in directory.iterdir():
+        if path.suffix in YAML_SUFFIXES and path.is_file():
+            files.append(path)
+        elif path.is_dir():
+            raise ProfileError(f"{shown}/{path.name}: expected {PROFILE_PATH_SHAPE}")
+    return files
+
+
 def _profile_files(vendors: Path) -> list[Path]:
-    """Return every ``vendors/<vendor>/<product>.yaml`` under ``vendors``."""
+    """Return every product file under ``vendors``.
+
+    ``vendors/<vendor>/<group>/<product>.yaml``, the group being ``classic``
+    or ``neo``. A product file directly under its vendor is refused, as is a
+    directory anywhere else; what else a vendor keeps beside the two
+    directories (a document) is not a product file and is left alone.
+    """
     files: list[Path] = []
     for vendor_dir in vendors.iterdir():
         if vendor_dir.name.startswith("."):
             continue  # .gitkeep, holding the directory while it is empty
         if not vendor_dir.is_dir():
-            raise ProfileError(
-                f"{vendor_dir.name}: expected {VENDORS_DIR}/<vendor>/<product>.yaml"
-            )
+            raise ProfileError(f"{vendor_dir.name}: expected {PROFILE_PATH_SHAPE}")
         for path in vendor_dir.iterdir():
-            if path.suffix in YAML_SUFFIXES and path.is_file():
-                files.append(path)
-            elif path.is_dir():
+            if path.is_dir() and path.name in PROFILE_GROUPS:
+                files.extend(_yaml_files(path, f"{vendor_dir.name}/{path.name}"))
+            elif path.is_dir() or (path.suffix in YAML_SUFFIXES and path.is_file()):
+                # Another directory, or a product file that is in neither.
                 raise ProfileError(
-                    f"{vendor_dir.name}/{path.name}: expected "
-                    f"{VENDORS_DIR}/<vendor>/<product>.yaml"
+                    f"{vendor_dir.name}/{path.name}: expected {PROFILE_PATH_SHAPE}"
                 )
     return files
 

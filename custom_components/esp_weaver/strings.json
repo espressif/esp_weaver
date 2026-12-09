@@ -16,6 +16,7 @@
     "source_repo": "online",
     "source_repo_following": "pull request {source}",
     "mismatch_model": "The device model is missing or does not match the selected product.",
+    "mismatch_sdk": "The selected product has no profile for the firmware this device runs.",
     "threshold_high_title": "{device}: {sensor} too high",
     "threshold_high_message": "{sensor} reads {value}{unit}, above the {threshold}{unit} limit you set.",
     "threshold_low_title": "{device}: {sensor} too low",
@@ -567,6 +568,9 @@
     "button": {
       "factory_reset": {
         "name": "Factory Reset"
+      },
+      "network_reset": {
+        "name": "Network Reset"
       },
       "reboot": {
         "name": "Reboot"

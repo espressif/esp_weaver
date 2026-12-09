@@ -54,10 +54,10 @@ def default_repository() -> Path:
 
 
 def _files(directory: Path) -> dict[str, Path]:
-    """Return the profile files in ``directory`` by name."""
+    """Return the profile files under ``directory``, recursively, by path within it."""
     return {
-        path.name: path
-        for path in directory.iterdir()
+        path.relative_to(directory).as_posix(): path
+        for path in directory.rglob("*")
         if path.is_file() and path.suffix in YAML_SUFFIXES
     }
 
@@ -93,6 +93,7 @@ def sync(repository: Path, shipped: Path) -> list[str]:
     for name, path in in_repository.items():
         target = shipped / name
         if not target.exists() or target.read_bytes() != path.read_bytes():
+            target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
     return changed
 

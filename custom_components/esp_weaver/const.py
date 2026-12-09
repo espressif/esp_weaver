@@ -63,6 +63,9 @@ CONF_RAINMAKER_REGION: Final = "rainmaker_region"
 # Whether the device's mDNS record said what it is; False for older firmware,
 # whose model is then not held against the product (profiles/fit.py).
 CONF_IDENTITY_ADVERTISED: Final = "identity_advertised"
+# The local control protocol of the device, "classic" or "neo". Written only
+# for Neo; an entry without it is classic.
+CONF_PROTOCOL: Final = "protocol"
 
 # Whether the config flow offers cloud control next to local control.
 # Off: cloud control is not supported in this release. New entries are

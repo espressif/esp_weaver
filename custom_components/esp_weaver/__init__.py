@@ -30,6 +30,7 @@ from .const import (
     CONF_CONNECTION_MODE,
     CONF_CUSTOM_POP,
     CONF_NODE_ID,
+    CONF_PROTOCOL,
     CONF_RAINMAKER_REGION,
     CONF_SECURITY_VERSION,
     DEVICE_SETUP_TIMEOUT,
@@ -50,6 +51,7 @@ from .iot.specs.keys import (
     CONNECTION_MODE_LOCAL,
     RAINMAKER_REGION_GLOBAL,
 )
+from .iot.specs.protocols import LocalProtocol, protocol_for_key
 from .profiles import (
     OPTION_PROFILE,
     DeviceIdentity,
@@ -425,6 +427,11 @@ async def _get_or_create_api(
             entry.data.get(CONF_SECURITY_VERSION, 1),
         )
 
+    def device_protocol(node_id: str) -> LocalProtocol:
+        """Return the entry's local control protocol; classic if none is stored."""
+        entry = entry_for_node(hass, node_id)
+        return protocol_for_key(entry.data.get(CONF_PROTOCOL) if entry else None)
+
     async def resolve(
         node_id: str,
         raw_config: dict[str, Any],
@@ -450,6 +457,7 @@ async def _get_or_create_api(
         HomeAssistantHost(hass),
         event_dispatcher=event_dispatcher,
         device_auth=device_auth,
+        device_protocol=device_protocol,
         resolve_bindings=resolve,
     )
     data.api = api

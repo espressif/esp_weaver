@@ -12,6 +12,7 @@ from typing import Any, Final
 from ..local_ctrl import local_ctrl
 from ..local_ctrl.transport import Transport
 from ..specs.keys import KEY_POP_REQUIRED, KEY_SECURITY_VERSION
+from ..specs.protocols import PROTOCOL_CLASSIC, LocalProtocol
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,8 +44,13 @@ class ESPSecurityManager:
         """Clear cached security information."""
         self._cached_security_info.clear()
 
-    async def detect_device_security(self, ip: str, port: int) -> dict[str, Any]:
-        """Ask a device what security it runs; only a real answer is cached."""
+    async def detect_device_security(
+        self, ip: str, port: int, protocol: LocalProtocol = PROTOCOL_CLASSIC
+    ) -> dict[str, Any]:
+        """Ask a device what security it runs; only a real answer is cached.
+
+        ``protocol`` says where the device's version document is.
+        """
         cache_key = (ip, port)
         if cache_key in self._cached_security_info:
             return self._cached_security_info[cache_key]
@@ -63,7 +69,9 @@ class ESPSecurityManager:
             return _assume_secured()
 
         try:
-            security_version, pop_required = await self._query_security(transport)
+            security_version, pop_required = await self._query_security(
+                transport, protocol
+            )
         except (OSError, RuntimeError) as err:
             _LOGGER.error("Error querying security for %s: %s", service_name, err)
             return _assume_secured()
@@ -82,17 +90,30 @@ class ESPSecurityManager:
         }
         return self._cached_security_info[cache_key]
 
-    async def ask_device_security(self, ip: str, port: int) -> int | None:
+    async def ask_device_security(
+        self, ip: str, port: int, protocol: LocalProtocol = PROTOCOL_CLASSIC
+    ) -> int | None:
         """Return the security version the device itself stated, or None.
 
         Unlike ``detect_device_security`` this does not fall back.
         """
-        security_info = await self.detect_device_security(ip, port)
+        security_info = await self.detect_device_security(ip, port, protocol)
         if (ip, port) not in self._cached_security_info:
             return None
         return int(security_info[KEY_SECURITY_VERSION])
 
-    async def _query_security(self, transport: Transport) -> tuple[int, bool]:
+    def pop_required(self, ip: str, port: int) -> bool:
+        """Say whether the device at an address said it wants a PoP.
+
+        True for one that has not answered: an unneeded PoP step can be got
+        past, a missing one cannot.
+        """
+        security_info = self._cached_security_info.get((ip, port))
+        return security_info is None or bool(security_info[KEY_POP_REQUIRED])
+
+    async def _query_security(
+        self, transport: Transport, protocol: LocalProtocol = PROTOCOL_CLASSIC
+    ) -> tuple[int, bool]:
         """Ask a reachable device what security it is running.
 
         From the unencrypted ``version`` document: ``sec_ver`` where stated,
@@ -101,9 +122,11 @@ class ESPSecurityManager:
         Raises:
             RuntimeError: If the device did not answer.
         """
-        info = await self._local_ctrl.version_info(transport)
+        info = await self._local_ctrl.version_info(
+            transport, protocol.version_endpoint, protocol.version_key
+        )
         if info is None:
-            raise RuntimeError("no answer to esp_local_ctrl/version")
+            raise RuntimeError(f"no answer to {protocol.version_endpoint}")
 
         capabilities = info.get("cap", ())
         if "sec_ver" in info:
@@ -113,7 +136,13 @@ class ESPSecurityManager:
         pop_required = security_version != 0 and "no_pop" not in capabilities
         return security_version, pop_required
 
-    async def test_pop_connection(self, ip: str, pop: str, port: int) -> bool:
+    async def test_pop_connection(
+        self,
+        ip: str,
+        pop: str,
+        port: int,
+        protocol: LocalProtocol = PROTOCOL_CLASSIC,
+    ) -> bool:
         """Say whether a PoP the user typed will actually open a session."""
         try:
             await asyncio.sleep(POP_TEST_DELAY)
@@ -121,7 +150,7 @@ class ESPSecurityManager:
             # A fallback is not cached, so a device that was still starting
             # during detection is asked again here rather than remembered
             # wrongly.
-            security_info = await self.detect_device_security(ip, port)
+            security_info = await self.detect_device_security(ip, port, protocol)
             secver = security_info[KEY_SECURITY_VERSION]
 
             transport = None
@@ -134,7 +163,7 @@ class ESPSecurityManager:
                 if not transport:
                     return False
 
-                return await self._handshake(transport, secver, pop)
+                return await self._handshake(transport, secver, pop, protocol)
 
             finally:
                 if transport:
@@ -146,14 +175,30 @@ class ESPSecurityManager:
             _LOGGER.debug("PoP connection test failed for %s:%s: %s", ip, port, err)
             return False
 
-    async def _handshake(self, transport: Transport, secver: int, pop: str) -> bool:
+    async def _handshake(
+        self,
+        transport: Transport,
+        secver: int,
+        pop: str,
+        protocol: LocalProtocol = PROTOCOL_CLASSIC,
+    ) -> bool:
         """Try one handshake with the same ``build_security`` the runtime uses.
 
         Returns:
             True if the device accepted the PoP.
         """
-        security_ctx = await self._local_ctrl.build_security(transport, secver, pop)
+        security_ctx = await self._local_ctrl.build_security(
+            transport,
+            secver,
+            pop,
+            version_endpoint=protocol.version_endpoint,
+            version_block=protocol.version_key,
+        )
         if not security_ctx:
             return False
 
-        return bool(await self._local_ctrl.establish_session(transport, security_ctx))
+        return bool(
+            await self._local_ctrl.establish_session(
+                transport, security_ctx, protocol.session_endpoint
+            )
+        )

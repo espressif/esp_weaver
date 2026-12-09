@@ -23,10 +23,14 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClien
 import yaml
 
 from custom_components.esp_weaver import _async_binding_changed
-from custom_components.esp_weaver.const import CONF_NODE_ID
+from custom_components.esp_weaver.const import CONF_NODE_ID, CONF_PROTOCOL
 from custom_components.esp_weaver.data import domain_data
 from custom_components.esp_weaver.helpers.entries import entry_for_node
 from custom_components.esp_weaver.identity import DOMAIN
+from custom_components.esp_weaver.iot.specs.protocols import (
+    PROTOCOL_CLASSIC,
+    PROTOCOL_NEO,
+)
 from custom_components.esp_weaver.profiles import mirror as mirror_module
 from custom_components.esp_weaver.profiles.catalog import (
     ProfileCatalog,
@@ -62,6 +66,7 @@ from custom_components.esp_weaver.profiles.schema import parse_profile_document
 from custom_components.esp_weaver.profiles.selection import (
     ISSUE_DATA_HASH,
     ISSUE_DATA_PRODUCT,
+    ISSUE_DATA_SDK,
     ISSUE_DATA_SOURCE,
     ISSUE_UPDATE_PREFIX,
     OPTION_PROFILE,
@@ -74,10 +79,12 @@ from custom_components.esp_weaver.profiles.selection import (
     async_registry_for_entry,
     async_sync_binding_issues,
     entries_to_update,
+    entry_sdk,
     options_with_binding,
     update_issue_id,
 )
 from custom_components.esp_weaver.profiles.store import (
+    KEY_GROUP,
     KEY_SOURCE,
     KEY_STORED_AT,
     PRUNE_GRACE,
@@ -96,6 +103,8 @@ from custom_components.esp_weaver.repairs import (
 from tests.conftest import TEST_HOST, TEST_PORT
 
 REPO = PROFILE_SOURCES[0]
+# The SDK of every device here: an entry that names no protocol is classic.
+CLASSIC = PROTOCOL_CLASSIC.key
 
 # A shipped product, for asserting that the shipped ones were read.
 SWITCH_PRODUCT = "espressif/switch"
@@ -196,8 +205,11 @@ def _backdate(store: ProfileStore, candidate: ProductCandidate) -> None:
     )
 
 
-def _index(*candidates: ProductCandidate, path_of: str = "vendors/{id}.yaml") -> str:
-    """Return an index document listing these candidates."""
+def _index(
+    *candidates: ProductCandidate,
+    path_of: str = "vendors/{vendor}/classic/{product}.yaml",
+) -> str:
+    """Return an index document listing these candidates, filed as classic products."""
     return json.dumps(
         {
             "version": 1,
@@ -206,7 +218,7 @@ def _index(*candidates: ProductCandidate, path_of: str = "vendors/{id}.yaml") ->
                     "vendor": c.vendor,
                     "product": c.product,
                     "product_label": c.label,
-                    "path": path_of.format(id=c.id),
+                    "path": path_of.format(vendor=c.vendor, product=c.product),
                     "hash": c.hash,
                     "category": c.category,
                 }
@@ -224,7 +236,8 @@ def _serve(
     aioclient_mock.get(base + "index.json", text=_index(*candidates))
     for candidate, doc in zip(candidates, docs, strict=True):
         aioclient_mock.get(
-            base + f"vendors/{candidate.id}.yaml", text=yaml.safe_dump(doc)
+            base + f"vendors/{candidate.vendor}/classic/{candidate.product}.yaml",
+            text=yaml.safe_dump(doc),
         )
     return candidates
 
@@ -334,8 +347,12 @@ class TestBinding:
 
         assert entry_for_node(hass, "n1") is bound
         assert entry_for_node(hass, "nope") is None
-        assert entries_to_update(hass, "acme/plug", SOURCE_LOCAL, "newer") == [bound]
-        assert entries_to_update(hass, "acme/other", SOURCE_LOCAL, "newer") == []
+        assert entries_to_update(hass, "acme/plug", SOURCE_LOCAL, "newer", CLASSIC) == [
+            bound
+        ]
+        assert (
+            entries_to_update(hass, "acme/other", SOURCE_LOCAL, "newer", CLASSIC) == []
+        )
 
     def test_only_entries_from_that_source_and_not_yet_on_the_content_update(
         self, hass: HomeAssistant
@@ -346,10 +363,10 @@ class TestBinding:
         _entry(hass, "n2", ProfileBinding("acme/plug", SOURCE_BUILTIN, "old"))
         _entry(hass, "n3", ProfileBinding("acme/plug", SOURCE_LOCAL, "newer"))
 
-        assert entries_to_update(hass, "acme/plug", SOURCE_LOCAL, "newer") == [
+        assert entries_to_update(hass, "acme/plug", SOURCE_LOCAL, "newer", CLASSIC) == [
             from_local
         ]
-        assert entries_to_update(hass, "acme/plug", SOURCE_REPO, "newer") == []
+        assert entries_to_update(hass, "acme/plug", SOURCE_REPO, "newer", CLASSIC) == []
 
     def test_the_update_issue_is_named_after_product_and_source(self) -> None:
         """One issue per copy of a product, and the id says which copy."""
@@ -734,9 +751,9 @@ class TestRepositoryCopy:
         assert offered.source == SOURCE_REPO
         assert offered.content is None
         assert offered.hash == listed.hash
-        assert offered.location == "vendors/acme/plug.yaml"
-        assert offered.key == "repo:vendors/acme/plug.yaml"
-        assert offered.url == REPO + "vendors/acme/plug.yaml"
+        assert offered.location == "vendors/acme/classic/plug.yaml"
+        assert offered.key == "repo:vendors/acme/classic/plug.yaml"
+        assert offered.url == REPO + "vendors/acme/classic/plug.yaml"
         assert offered.category == CATEGORY_SWITCHES
 
         picked = await _pick(hass)
@@ -785,7 +802,7 @@ class TestRepositoryCopy:
         await async_refresh_catalog(hass, online=True)
         await _pick(hass)
         aioclient_mock.clear_requests()
-        aioclient_mock.get(REPO + "vendors/acme/plug.yaml", exc=TimeoutError())
+        aioclient_mock.get(REPO + "vendors/acme/classic/plug.yaml", exc=TimeoutError())
 
         catalog = await _pick(hass)
 
@@ -807,7 +824,7 @@ class TestRepositoryCopy:
         [new] = _serve(aioclient_mock, _doc(entity_name="Relay"))
         # The sync would refresh it too; go past that to the pick itself.
         mirror = await async_get_mirror(hass)
-        mirror._products["acme/plug"]["hash"] = new.hash
+        mirror._products["vendors/acme/classic/plug.yaml"]["hash"] = new.hash
         [stale] = (await async_refresh_catalog(hass, online=False)).by_id("acme/plug")
         assert stale.hash == old.hash
 
@@ -830,9 +847,9 @@ class TestRepositoryCopy:
         await async_refresh_catalog(hass, online=True)
         await _pick(hass)
         mirror = await async_get_mirror(hass)
-        mirror._products["acme/plug"]["hash"] = "0000000000000000"
+        mirror._products["vendors/acme/classic/plug.yaml"]["hash"] = "0000000000000000"
         aioclient_mock.clear_requests()
-        aioclient_mock.get(REPO + "vendors/acme/plug.yaml", exc=TimeoutError())
+        aioclient_mock.get(REPO + "vendors/acme/classic/plug.yaml", exc=TimeoutError())
         [stale] = (await async_refresh_catalog(hass, online=False)).by_id("acme/plug")
 
         fetched = await async_fetch_content(hass, stale)
@@ -953,9 +970,9 @@ class TestRepositoryCopy:
         changed = _candidate(SOURCE_REPO, _doc(entity_name="Relay"))
         other = _candidate(SOURCE_REPO, _doc(product="other", entity_name="Relay"))
         aioclient_mock.get(REPO + "index.json", text=_index(changed, other))
-        aioclient_mock.get(REPO + "vendors/acme/plug.yaml", status=404)
+        aioclient_mock.get(REPO + "vendors/acme/classic/plug.yaml", status=404)
         aioclient_mock.get(
-            REPO + "vendors/acme/other.yaml",
+            REPO + "vendors/acme/classic/other.yaml",
             text=yaml.safe_dump(_doc(product="other", entity_name="Relay")),
         )
 
@@ -972,7 +989,7 @@ class TestRepositoryCopy:
         # tries once more.
         aioclient_mock.clear_requests()
         aioclient_mock.get(
-            REPO + "vendors/acme/plug.yaml",
+            REPO + "vendors/acme/classic/plug.yaml",
             text=yaml.safe_dump(_doc(entity_name="Relay")),
         )
         [plug] = (await _pick(hass)).by_id("acme/plug")
@@ -987,7 +1004,7 @@ class TestRepositoryCopy:
         """The listing stands and says why; picking it tries the file once more."""
         listed = _candidate(SOURCE_REPO)
         aioclient_mock.get(REPO + "index.json", text=_index(listed))
-        aioclient_mock.get(REPO + "vendors/acme/plug.yaml", exc=TimeoutError())
+        aioclient_mock.get(REPO + "vendors/acme/classic/plug.yaml", exc=TimeoutError())
         await async_refresh_catalog(hass, online=True)
 
         catalog = await _pick(hass, fails=True)
@@ -1008,7 +1025,9 @@ class TestRepositoryCopy:
             "acme", "plug", "Acme Plug", SOURCE_REPO, "0000000000000000"
         )
         aioclient_mock.get(REPO + "index.json", text=_index(listed))
-        aioclient_mock.get(REPO + "vendors/acme/plug.yaml", text=yaml.safe_dump(_doc()))
+        aioclient_mock.get(
+            REPO + "vendors/acme/classic/plug.yaml", text=yaml.safe_dump(_doc())
+        )
         await async_refresh_catalog(hass, online=True)
 
         catalog = await _pick(hass, fails=True)
@@ -1107,7 +1126,7 @@ class TestRepositoryCopy:
                         {
                             "vendor": "acme",
                             "product": "plug",
-                            "path": "vendors/acme/plug.yaml",
+                            "path": "vendors/acme/classic/plug.yaml",
                             # A hash is exactly as long as the schema computes.
                             "hash": "0123456789abcdef0",
                         }
@@ -1159,15 +1178,18 @@ class TestRepositoryCopy:
         [listed] = _serve(aioclient_mock, _doc())
         aioclient_mock.clear_requests()
         aioclient_mock.get(
-            REPO + "index.json", text=_index(listed, path_of="/vendors/{id}.yaml")
+            REPO + "index.json",
+            text=_index(listed, path_of="/vendors/{vendor}/classic/{product}.yaml"),
         )
-        aioclient_mock.get(REPO + "vendors/acme/plug.yaml", text=yaml.safe_dump(_doc()))
+        aioclient_mock.get(
+            REPO + "vendors/acme/classic/plug.yaml", text=yaml.safe_dump(_doc())
+        )
         await async_refresh_catalog(hass, online=True)
 
         catalog = await _pick(hass)
 
         [offered] = catalog.by_id("acme/plug")
-        assert offered.url == REPO + "vendors/acme/plug.yaml"
+        assert offered.url == REPO + "vendors/acme/classic/plug.yaml"
         assert offered.content is not None
 
     async def test_a_cached_copy_and_the_repository_s_are_both_offered(
@@ -1224,8 +1246,8 @@ class TestRepositoryCopy:
                         "product": "plug",
                         "product_label": "Acme Plug",
                         "model": "T1",
-                        "path": "vendors/acme/plug.yaml",
-                        "url": REPO + "vendors/acme/plug.yaml",
+                        "path": "vendors/acme/classic/plug.yaml",
+                        "url": REPO + "vendors/acme/classic/plug.yaml",
                         "hash": good.hash,
                         "content": good.content,
                     },
@@ -1234,8 +1256,8 @@ class TestRepositoryCopy:
                         "product": "bad",
                         "product_label": "Acme Plug",
                         "model": "T1",
-                        "path": "vendors/acme/bad.yaml",
-                        "url": REPO + "vendors/acme/bad.yaml",
+                        "path": "vendors/acme/classic/bad.yaml",
+                        "url": REPO + "vendors/acme/classic/bad.yaml",
                         "hash": bad.hash,
                         "content": {"version": 1},
                     },
@@ -1563,6 +1585,7 @@ class TestSyncBindingIssues:
             ISSUE_DATA_PRODUCT: "acme/plug",
             ISSUE_DATA_SOURCE: SOURCE_LOCAL,
             ISSUE_DATA_HASH: current.hash,
+            ISSUE_DATA_SDK: CLASSIC,
         }
 
     @staticmethod
@@ -1621,6 +1644,7 @@ class TestSyncBindingIssues:
                 ISSUE_DATA_PRODUCT: "acme/plug",
                 ISSUE_DATA_SOURCE: source,
                 ISSUE_DATA_HASH: new_hash,
+                ISSUE_DATA_SDK: CLASSIC,
             }
             assert issue.translation_placeholders is not None
             assert issue.translation_placeholders["count"] == "1"
@@ -2037,3 +2061,363 @@ class TestDeviceIdentity:
         identity = DeviceIdentity.of("node1", None)
 
         assert identity == DeviceIdentity("node1")
+
+
+NEO = PROTOCOL_NEO.key
+# A product a vendor files once for each RainMaker SDK, under one id.
+CLASSIC_PATH = "vendors/acme/classic/plug.yaml"
+NEO_PATH = "vendors/acme/neo/plug.yaml"
+
+
+def _filed(doc: dict[str, Any], path: str) -> ProductCandidate:
+    """Return a repository candidate for this document, filed at ``path``."""
+    return replace(_candidate(SOURCE_REPO, doc), location=path)
+
+
+def _serve_filed(
+    aioclient_mock: AiohttpClientMocker, files: dict[str, dict[str, Any]]
+) -> dict[str, ProductCandidate]:
+    """Have the repository serve these documents, each at its own path."""
+    filed = {path: _filed(doc, path) for path, doc in files.items()}
+    aioclient_mock.get(
+        REPO + "index.json",
+        text=json.dumps(
+            {
+                "version": 1,
+                "products": [
+                    {
+                        "vendor": c.vendor,
+                        "product": c.product,
+                        "product_label": c.label,
+                        "path": path,
+                        "hash": c.hash,
+                        "category": c.category,
+                    }
+                    for path, c in filed.items()
+                ],
+            }
+        ),
+    )
+    for path, doc in files.items():
+        aioclient_mock.get(REPO + path, text=yaml.safe_dump(doc))
+    return filed
+
+
+def _neo_entry(
+    hass: HomeAssistant, node_id: str, binding: ProfileBinding
+) -> MockConfigEntry:
+    """Add a bound config entry for a node found under RainMaker Neo."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=f"Device {node_id}",
+        data={
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_NODE_ID: node_id,
+            CONF_PROTOCOL: NEO,
+        },
+        options=options_with_binding(None, binding),
+        unique_id=node_id,
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+class TestAProductFiledForEachSdk:
+    """``classic/plug.yaml`` and ``neo/plug.yaml``: one product id, two files.
+
+    A device is told about updates to the file for the SDK it is built on.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _config_dir(self, own_config_dir: Path) -> None:
+        """Write profiles somewhere this test owns."""
+
+    async def test_the_repository_copy_holds_each_file_by_its_path(
+        self,
+        hass: HomeAssistant,
+        aioclient_mock: AiohttpClientMocker,
+        repository: None,
+        hass_storage: dict[str, Any],
+    ) -> None:
+        """Two records for one id; fetching one file leaves the other a listing."""
+        filed = _serve_filed(
+            aioclient_mock,
+            {
+                NEO_PATH: _doc(entity_name="Neo"),
+                CLASSIC_PATH: _doc(entity_name="Classic"),
+            },
+        )
+
+        catalog = await async_refresh_catalog(hass, online=True)
+
+        classic, neo = catalog.by_id("acme/plug")
+        assert (classic.location, classic.group) == (CLASSIC_PATH, "classic")
+        assert (neo.location, neo.group) == (NEO_PATH, NEO)
+        assert classic.hash == filed[CLASSIC_PATH].hash
+        assert neo.hash == filed[NEO_PATH].hash
+
+        await async_fetch_content(hass, neo)
+
+        records = hass_storage[MIRROR_STORAGE_KEY]["data"]["products"]
+        assert sorted(records) == [CLASSIC_PATH, NEO_PATH]
+        assert records[NEO_PATH]["content"] is not None
+        assert records[CLASSIC_PATH]["content"] is None
+
+    async def test_a_copy_written_per_product_id_is_read_by_path(
+        self,
+        hass: HomeAssistant,
+        aioclient_mock: AiohttpClientMocker,
+        repository: None,
+        hass_storage: dict[str, Any],
+    ) -> None:
+        """Version 0.0.2 kept one record per id; what it downloaded is kept.
+
+        The file has since moved into ``classic/``; its content still has the
+        promised hash, so it is not fetched again.
+        """
+        held = _candidate(SOURCE_REPO, _doc(entity_name="Classic"))
+        hass_storage[MIRROR_STORAGE_KEY] = {
+            "version": 1,
+            "minor_version": 1,
+            "key": MIRROR_STORAGE_KEY,
+            "data": {
+                "synced_at": "2026-01-01T00:00:00+00:00",
+                "products": {
+                    "acme/plug": {
+                        "vendor": "acme",
+                        "product": "plug",
+                        "product_label": "Acme Plug",
+                        "model": "T1",
+                        "path": "vendors/acme/plug.yaml",
+                        "url": REPO + "vendors/acme/plug.yaml",
+                        "hash": held.hash,
+                        "held_hash": held.hash,
+                        "content": held.content,
+                    }
+                },
+            },
+        }
+        mirror = await async_get_mirror(hass)
+        assert list(mirror._products) == ["vendors/acme/plug.yaml"]
+        _serve_filed(
+            aioclient_mock,
+            {
+                NEO_PATH: _doc(entity_name="Neo"),
+                CLASSIC_PATH: _doc(entity_name="Classic"),
+            },
+        )
+
+        catalog = await async_refresh_catalog(hass, online=True)
+
+        # The index, and nothing else.
+        assert aioclient_mock.call_count == 1
+        classic, neo = catalog.by_id("acme/plug")
+        assert classic.location == CLASSIC_PATH
+        assert classic.content == held.content
+        assert neo.content is None
+        assert sorted(mirror._products) == [CLASSIC_PATH, NEO_PATH]
+
+    async def test_a_kept_copy_remembers_the_directory_it_was_bound_from(
+        self, hass: HomeAssistant, hass_storage: dict[str, Any]
+    ) -> None:
+        """So that it is offered to devices of that SDK, and survives a restart."""
+        neo = _filed(_doc(entity_name="Neo"), NEO_PATH)
+        store = await async_get_store(hass)
+
+        await store.async_put(neo)
+
+        kept = store.get(neo.id, neo.hash)
+        assert kept is not None
+        assert kept.group == NEO
+        record = hass_storage[STORAGE_KEY]["data"]["products"][
+            record_key(neo.id, neo.hash)
+        ]
+        assert record[KEY_GROUP] == NEO
+        fresh = ProfileStore(hass)
+        await fresh.async_load()
+        reread = fresh.get(neo.id, neo.hash)
+        assert reread is not None
+        assert reread.group == NEO
+
+    async def test_content_kept_from_both_directories_is_for_either_sdk(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Most products read the same on both SDKs; one copy serves both bindings."""
+        doc = _doc()
+        store = await async_get_store(hass)
+
+        await store.async_put(_filed(doc, NEO_PATH))
+        await store.async_put(_filed(doc, NEO_PATH))
+        first = store.get("acme/plug", _candidate(doc=doc).hash)
+        assert first is not None
+        assert first.group == NEO
+
+        await store.async_put(_filed(doc, CLASSIC_PATH))
+
+        [kept] = store.candidates()
+        assert kept.group == ""
+
+    async def test_a_copy_kept_before_directories_were_remembered_is_for_either(
+        self, hass: HomeAssistant, hass_storage: dict[str, Any]
+    ) -> None:
+        """A record of version 0.0.2 says nothing of a directory."""
+        candidate = _candidate(SOURCE_REPO)
+        await (await async_get_store(hass)).async_put(candidate)
+        del hass_storage[STORAGE_KEY]["data"]["products"][
+            record_key(candidate.id, candidate.hash)
+        ][KEY_GROUP]
+
+        fresh = ProfileStore(hass)
+        await fresh.async_load()
+
+        reread = fresh.get(candidate.id, candidate.hash)
+        assert reread is not None
+        assert reread.group == ""
+
+    def test_an_entry_is_of_the_sdk_its_device_was_found_under(
+        self, hass: HomeAssistant
+    ) -> None:
+        """An entry that names no protocol - every one made before Neo - is classic."""
+        binding = ProfileBinding("acme/plug", SOURCE_REPO, "old")
+
+        assert entry_sdk(_entry(hass, "n1", binding)) == CLASSIC
+        assert entry_sdk(_neo_entry(hass, "n2", binding)) == NEO
+
+    def test_the_update_issue_for_neo_devices_has_an_id_of_its_own(self) -> None:
+        """The one for classic devices keeps the id every version has used."""
+        classic = update_issue_id("acme/plug", SOURCE_REPO, CLASSIC)
+
+        assert classic == update_issue_id("acme/plug", SOURCE_REPO)
+        assert update_issue_id("acme/plug", SOURCE_REPO, NEO) == f"{classic}__neo"
+
+    async def test_each_sdks_devices_are_offered_the_file_for_their_sdk(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Two repairs for one product: each names its own devices and content."""
+        on_classic = _entry(
+            hass, "n1", ProfileBinding("acme/plug", SOURCE_REPO, "old-classic")
+        )
+        on_neo = _neo_entry(
+            hass, "n2", ProfileBinding("acme/plug", SOURCE_REPO, "old-neo")
+        )
+        catalog = ProfileCatalog(
+            candidates={
+                c.key: c
+                for c in (
+                    ProductCandidate(
+                        "acme",
+                        "plug",
+                        "Plug",
+                        SOURCE_REPO,
+                        "new-classic",
+                        location=CLASSIC_PATH,
+                    ),
+                    ProductCandidate(
+                        "acme",
+                        "plug",
+                        "Plug",
+                        SOURCE_REPO,
+                        "new-neo",
+                        location=NEO_PATH,
+                    ),
+                )
+            }
+        )
+
+        async_sync_binding_issues(hass, catalog)
+
+        classic_issue = update_issue_id("acme/plug", SOURCE_REPO)
+        neo_issue = update_issue_id("acme/plug", SOURCE_REPO, NEO)
+        assert _issue_ids(hass) == sorted([classic_issue, neo_issue])
+        issues = ir.async_get(hass)
+        for issue_id, sdk, new_hash, entry in (
+            (classic_issue, CLASSIC, "new-classic", on_classic),
+            (neo_issue, NEO, "new-neo", on_neo),
+        ):
+            issue = issues.async_get_issue(DOMAIN, issue_id)
+            assert issue is not None
+            assert issue.data == {
+                ISSUE_DATA_PRODUCT: "acme/plug",
+                ISSUE_DATA_SOURCE: SOURCE_REPO,
+                ISSUE_DATA_HASH: new_hash,
+                ISSUE_DATA_SDK: sdk,
+            }
+            assert issue.translation_placeholders is not None
+            assert issue.translation_placeholders["count"] == "1"
+            assert issue.translation_placeholders["devices"] == entry.title
+
+    @pytest.mark.parametrize(
+        ("paths", "raised"),
+        [
+            # The file for the other SDK changing is not this device's business.
+            ({CLASSIC_PATH: "new", NEO_PATH: "bound"}, False),
+            ({CLASSIC_PATH: "bound", NEO_PATH: "new"}, True),
+            # No file in ``neo/``: one in neither directory is the device's.
+            # The repository has none now; a copy version 0.0.2 kept is filed
+            # like this until the next refresh.
+            ({CLASSIC_PATH: "bound", "vendors/acme/plug.yaml": "new"}, True),
+            ({CLASSIC_PATH: "new", "vendors/acme/plug.yaml": "bound"}, False),
+            # Nothing for this SDK any more: nothing to offer.
+            ({CLASSIC_PATH: "new"}, False),
+        ],
+    )
+    async def test_a_neo_device_follows_the_neo_file_then_one_in_neither(
+        self, hass: HomeAssistant, paths: dict[str, str], raised: bool
+    ) -> None:
+        """The same lookup as when the product was picked."""
+        _neo_entry(hass, "n1", ProfileBinding("acme/plug", SOURCE_REPO, "bound"))
+        catalog = ProfileCatalog(
+            candidates={
+                f"repo:{path}": ProductCandidate(
+                    "acme", "plug", "Plug", SOURCE_REPO, content_hash, location=path
+                )
+                for path, content_hash in paths.items()
+            }
+        )
+
+        async_sync_binding_issues(hass, catalog)
+
+        assert _issue_ids(hass) == (
+            [update_issue_id("acme/plug", SOURCE_REPO, NEO)] if raised else []
+        )
+
+    async def test_confirming_the_neo_repair_rebinds_the_neo_devices_alone(
+        self, hass: HomeAssistant, own_config_dir: Path
+    ) -> None:
+        """The classic device on the same product keeps what it is bound to."""
+        old = _candidate(doc=_doc(entity_name="Old"))
+        on_classic = _entry(hass, "n1")
+        on_neo = _neo_entry(hass, "n2", ProfileBinding.for_candidate(old))
+        await async_bind(hass, on_classic, old)
+        await async_bind(hass, on_neo, old)
+        for directory, name in (("classic", "Old"), ("neo", "New")):
+            folder = own_config_dir / CUSTOM_PROFILE_DIR / "acme" / directory
+            folder.mkdir(parents=True)
+            (folder / "plug.yaml").write_text(yaml.safe_dump(_doc(entity_name=name)))
+        catalog = await async_refresh_catalog(hass, online=False)
+        async_sync_binding_issues(hass, catalog)
+        issue_id = update_issue_id("acme/plug", SOURCE_LOCAL, NEO)
+        assert _issue_ids(hass) == [issue_id]
+        issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+        assert issue is not None
+        assert issue.data is not None
+        [current] = catalog.editions("acme/plug", SOURCE_LOCAL, NEO)
+
+        flow = await async_create_fix_flow(hass, issue_id, issue.data)
+        assert isinstance(flow, ProfileUpdateFlow)
+        flow.hass = hass
+        shown = await flow.async_step_init()
+        assert shown["description_placeholders"] is not None
+        assert shown["description_placeholders"]["count"] == "1"
+        result = await flow.async_step_confirm({})
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        rebound = ProfileBinding.from_entry(on_neo)
+        untouched = ProfileBinding.from_entry(on_classic)
+        assert rebound is not None
+        assert untouched is not None
+        assert rebound.hash == current.hash
+        assert untouched.hash == old.hash
+        async_sync_binding_issues(hass, await async_get_catalog(hass))
+        assert _issue_ids(hass) == []

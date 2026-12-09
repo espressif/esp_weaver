@@ -7,7 +7,9 @@
 A product is one YAML document under a vendor and product name. Its source -
 shipped, configuration directory, kept from an earlier binding, repository
 index - decides only what has to happen before it can be used. Every file found
-is offered; two claiming the same product are two entries.
+is offered; two claiming the same product are two entries, unless they are the
+product's files for the two RainMaker SDKs (``profile_group``), which are one
+product.
 """
 
 from dataclasses import dataclass, field
@@ -32,6 +34,35 @@ SOURCE_ORDER: Final[tuple[str, ...]] = (
 def product_id(vendor: str, product: str) -> str:
     """Return the id a vendor and product pair is known by everywhere."""
     return f"{vendor}/{product}"
+
+
+# The directories a vendor's products are filed in, by the RainMaker SDK the
+# firmware is built on. A product with firmware on both has a file in each
+# under one id: ``classic/fan.yaml`` and ``neo/fan.yaml`` are both
+# ``<vendor>/fan``. The names are the keys of the local control protocols.
+GROUP_CLASSIC: Final = "classic"
+GROUP_NEO: Final = "neo"
+PROFILE_GROUPS: Final[frozenset[str]] = frozenset({GROUP_CLASSIC, GROUP_NEO})
+# What the repository keeps its vendors under; not part of a vendor's path.
+_REPOSITORY_ROOT: Final = "vendors"
+
+
+def profile_group(location: str) -> str:
+    """Return the group a product's location puts it in, or "" for none.
+
+    ``<vendor>/<group>/<product>.yaml``, with or without ``vendors/`` in
+    front. The repository files every product in a group
+    (``index.is_profile_path``), so a location in none is a file in the
+    configuration folder - an imported file has no directory - or a
+    repository path as version 0.0.2 mirrored it. Such a file is for either
+    SDK.
+    """
+    parts = [part for part in location.replace("\\", "/").split("/") if part]
+    if parts and parts[0] == _REPOSITORY_ROOT:
+        parts = parts[1:]
+    if len(parts) >= 3 and parts[-2] in PROFILE_GROUPS:
+        return parts[-2]
+    return ""
 
 
 # What kind of thing a product is, for grouping a vendor's list; read off the
@@ -154,6 +185,8 @@ class ProductCandidate:
     category: str = CATEGORY_UNKNOWN
     # For a kept copy, the source it was kept from, which its bindings watch.
     origin: str = ""
+    # For a kept copy, which has no location, the group its file was in.
+    kept_group: str = ""
     # Optional localized forms of ``label``, keyed by Home Assistant language.
     labels: dict[str, str] = field(default_factory=dict)
     # Display forms of the vendor id; the id itself remains a stable slug.
@@ -164,6 +197,14 @@ class ProductCandidate:
     def id(self) -> str:
         """Return the product id."""
         return product_id(self.vendor, self.product)
+
+    @property
+    def group(self) -> str:
+        """Return the SDK group the product is filed under, or "" for none.
+
+        ``classic`` or ``neo``; see ``profile_group``.
+        """
+        return profile_group(self.location) or self.kept_group
 
     @property
     def title(self) -> str:
@@ -263,6 +304,7 @@ class ProductCandidate:
             "model": self.model,
             "source": self.source,
             "location": self.location,
+            "group": self.group,
             "category": self.category,
             "hash": self.hash,
             "path": str(self.path) if self.path else None,

@@ -167,12 +167,12 @@ adding?": the vendor first, then one of that vendor's products. You know what
 you bought; the device need not be connected to say so. Between them the two
 steps hold **every file** found in four sources:
 
-| Source | Where | Notes |
-|--------|-------|-------|
-| Built-in | `custom_components/esp_weaver/device_profiles/espressif/` | Ships with the integration; always available. A copy of the repository's `vendors/espressif/` taken at packaging time; while the two are identical, each Espressif product is one line |
-| Your folder | `<config>/esp_weaver/` | Files you placed |
-| Cached | `.storage/esp_weaver.profiles` | The copy a device was bound to, kept so it resolves offline; may be older than the file it came from, and is marked *cached* in the list |
-| Repository | [`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles) on GitHub, read over HTTPS | A local copy under `.storage/esp_weaver.repository`, in two layers. The index - every product, a few hundred bytes each - is fetched as the list opens and the copy's listing brought up to it. A file is downloaded when you pick its product, and only that one - unless the copy already holds it at the hash the index promises, in which case nothing is fetched. A product already held is downloaded again by the refresh only when the index shows its hash moved, which is what raises the update repair for the devices bound to it. Each download is validated and hash-checked against the index. When the repository cannot be reached, the copy is listed as last synced and the list says so at the top; a product downloaded once is picked offline for good, while a product never downloaded is refused offline with `profile_fetch_failed` |
+| Source | Marked in the list as | Where | Notes |
+|--------|-----------------------|-------|-------|
+| Built-in | `built-in` | `custom_components/esp_weaver/device_profiles/espressif/` (`classic/` and `neo/`) | Ships with the integration; always available. A copy of the repository's `vendors/espressif/` taken at packaging time; while the two are identical, each Espressif product is one line |
+| Your folder | `custom file` | `<config>/esp_weaver/` | Files you placed |
+| Cached | `saved` | `.storage/esp_weaver.profiles` | The copy a device was bound to, kept so it resolves offline; may be older than the file it came from |
+| Repository | `online` | [`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles) on GitHub, read over HTTPS | A local copy under `.storage/esp_weaver.repository`, in two layers. The index - every product, a few hundred bytes each - is fetched as the list opens and the copy's listing brought up to it. A file is downloaded when you pick its product, and only that one - unless the copy already holds it at the hash the index promises, in which case nothing is fetched. A product already held is downloaded again by the refresh only when the index shows its hash moved, which is what raises the update repair for the devices bound to it. Each download is validated and hash-checked against the index. When the repository cannot be reached, the copy is listed as last synced and the list says so at the top; a product downloaded once is picked offline for good, while a product never downloaded is refused offline with "The selected product could not be loaded. Check the network connection or select another product." |
 
 **Step one: the vendor.** A list of vendor names, one per vendor with a
 profile. A file is listed under the `vendor` it names, wherever it sits.
@@ -265,27 +265,47 @@ set - which the integration can read before any handshake. Firmware that set
 no model omits this field. (The record also carries `type`, the node type given to
 `esp_rmaker_node_init`; it is not used.) Everything on the network is narrowed
 to the devices the chosen product is for, so the user is not left to work out
-which one that is. The rule is one line, and is applied twice:
+which one that is. Two things are checked, before the device is connected and
+again after:
 
+- **SDK**: the two RainMaker SDKs report some parameters differently
+  (`Light Mode` is 0-2 on ESP RainMaker and 1-2 on ESP RainMaker Neo), and a
+  profile states exactly what the device reports. Espressif's built-in
+  products are therefore written twice, `classic/fan.yaml` for ESP RainMaker
+  devices and `neo/fan.yaml` for ESP RainMaker Neo devices. The two files
+  are one product - same id (`espressif/fan`), same name - and the product
+  list shows one line, `Fan-*`; picking it downloads both. A device says which
+  SDK it is built on by the mDNS service it advertises,
+  `_esp_local_ctrl._tcp` or `_esp_rmaker_ctrl._tcp`; devices of both are
+  looked for, and the device picked is checked against, and bound to, the
+  product's file for its SDK: the one in that SDK's directory, or, where the
+  vendor has none there, the one placed directly under the vendor, which is
+  for both. So is a file of yours, unless you filed it under `classic/` or
+  `neo/` the same way. A product with a file for one SDK only lists that
+  SDK's devices.
 - **Model**: the device's model has to be the one the product names, byte
   for byte. A product naming `A1` is for that model and no other, which is
   exactly what tells a vendor's two lightbulbs (`A1`, `A2`) apart. `"*"` is a
   model like any other: Espressif's reference profiles name it, and are for
   devices whose firmware reports it.
 
-Device types are not part of this rule. They are settled once the device is
+Device types are not part of these rules. They are settled once the device is
 connected and its configuration read, entity by entity: a device type the
 product declares but the device lacks builds nothing, and a device type the
 device reports but the product does not declare is listed as unknown in the
 summary.
 
 Each line is the product's name and model, numbered - `Light-A1-1`,
-`Light-A1-2`. Neither the node id, the address nor the security level is
-shown; the user cannot match any of them to anything on the shelf.
+`Light-A1-2`. Neither the node id, the address, the security level nor the
+SDK is shown; the user cannot match any of them to anything on the shelf.
+The integration remembers the SDK of each line itself.
 
-**Older firmware that advertises no `model`** cannot be told from its
-record, and is listed after the rest as `Other device-<n>`: what it is
-is settled once it is connected. When nothing on the network advertised
+**Firmware that advertises no `model`** - ESP RainMaker or ESP RainMaker Neo
+firmware without the `model` TXT record - cannot be told from its
+record, and is listed after the rest as `Other device-<n>`:
+what it is is settled once it is connected. The rule is the same for both
+SDKs: a Neo device whose record does carry `model` is listed under its
+product and held to it like any other. When nothing on the network advertised
 itself as the product and nothing was silent, the flow ends and says how many
 devices were found.
 
@@ -719,7 +739,7 @@ Blocks under `services:` have the same structure.
 | `icon` | no | MDI icon |
 | `device_class` | no | Device class |
 | `state_class` | no | Statistics class, affects long-term statistics |
-| `unit` | no | Unit |
+| `unit` | no | Unit. ESP RainMaker Neo firmware reports a `unit` on a parameter as well; where it does, for the parameter behind a `sensor`'s `state`, a `number`'s `value`, or a `climate`'s or `water_heater`'s `current_temperature` and `target_temperature`, it must be this unit, or the entity is not created: `celsius` is `°C`, `fahrenheit` `°F`, `kelvin` `K`, `lux` `lx`, `percent` `%`, `kpa` `kPa`, `degrees` `°`, `seconds` `s`, `minutes` `min`, `cubic_meters_per_hour` `m³/h`. A `climate` or `water_heater` that writes no unit is in °C. A device that reports no unit, or another name, is not compared |
 | `display_precision` | no | Display precision, an integer ≥ 0 |
 | `entity_category` | no | `config` or `diagnostic` |
 | `extra_attributes` | no | Read-only extra attributes |
@@ -789,10 +809,10 @@ With only a parameter name the block collapses to one line: `state: "Power"`.
 
 | Field | Required | Meaning |
 |-------|----------|---------|
-| `param` | yes | Device parameter name, **exact match** |
+| `param` | yes | Device parameter name, **exact match**. On ESP RainMaker Neo the name is the parameter's id, which the SDK limits to 15 bytes without a `.` |
 | `optional` | no | Default `false`. When `true`, the entity is built even if the device does not report the parameter |
-| `properties` | no | `read`, `write` or both. Left out, the access is whatever the device reports. Must equal the device's read/write flags; the device's storage flags (`time_series`, `simple_ts`, `persist`) are not part of the comparison |
-| `data_type` | no | `bool`, `int`, `float`, `string`, `array`, `object`. Left out, taken from the device; otherwise must equal the device's |
+| `properties` | no | `read`, `write`, and on ESP RainMaker Neo `indexed`, in any combination. Left out, the access is whatever the device reports. Must equal the flags the device reports; only the device's storage flags (`time_series`, `simple_ts`, `persist`) are not part of the comparison. A parameter whose RainMaker Neo firmware sets `indexed` needs `indexed` written here, and one whose firmware does not must not have it |
+| `data_type` | no | `bool`, `int`, `float`, `string`, `array`, `object`, and on ESP RainMaker Neo `int64`. Left out, taken from the device; otherwise must equal the device's: `int` and `int64` are two types |
 | `bounds` | no | `{ min, max, step }`, `min` and `max` required, `step` optional. Left out, taken from the device; otherwise the whole block must equal the device's. Used by a `number` (slider range), a `light` colour temperature, a `climate` or `water_heater` target temperature, and by `scale`; a read-only reading has no use for it |
 | `scale` | no | `{ to: [low, high] }`, a linear mapping from device to Home Assistant values. Exactly two numbers |
 | `map` | no | Device value to Home Assistant value table |

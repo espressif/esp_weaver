@@ -43,11 +43,19 @@ from custom_components.esp_weaver import (
     async_setup_entry,
     async_unload_entry,
 )
-from custom_components.esp_weaver.const import CONF_CONNECTION_MODE, CONF_NODE_ID
+from custom_components.esp_weaver.const import (
+    CONF_CONNECTION_MODE,
+    CONF_NODE_ID,
+    CONF_PROTOCOL,
+)
 from custom_components.esp_weaver.data import DomainData, domain_data
 from custom_components.esp_weaver.identity import DOMAIN
 from custom_components.esp_weaver.intents import INTENT_NUMBER_SET_VALUE
 from custom_components.esp_weaver.iot.specs.keys import CONNECTION_MODE_LOCAL
+from custom_components.esp_weaver.iot.specs.protocols import (
+    PROTOCOL_CLASSIC,
+    PROTOCOL_NEO,
+)
 from custom_components.esp_weaver.profiles import DeviceIdentity
 
 from .conftest import (
@@ -1021,6 +1029,42 @@ class TestGetOrCreateApi:
         assert [binding.key for binding in bound] == ["lightbulb"]
         assert unknown == []
         assert orphaned == []
+
+    async def test_the_api_is_told_each_nodes_protocol_from_its_entry(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Only an entry that says Neo is Neo; every older entry says nothing."""
+        for node_id, extra in (
+            ("old", {}),
+            ("neo", {CONF_PROTOCOL: "neo"}),
+            ("classic", {CONF_PROTOCOL: "classic"}),
+            # Written by a later version this one does not know: not guessed at.
+            ("future", {CONF_PROTOCOL: "something-else"}),
+        ):
+            MockConfigEntry(
+                domain=DOMAIN,
+                unique_id=node_id,
+                data={
+                    CONF_HOST: TEST_HOST,
+                    CONF_PORT: TEST_PORT,
+                    CONF_NODE_ID: node_id,
+                    **extra,
+                },
+            ).add_to_hass(hass)
+
+        with (
+            patch("custom_components.esp_weaver.ESPWeaverApi") as mock_api_class,
+            patch("custom_components.esp_weaver.create_event_dispatcher"),
+        ):
+            await _get_or_create_api(hass, DomainData())
+            device_protocol = mock_api_class.call_args.kwargs["device_protocol"]
+
+        assert device_protocol("old") is PROTOCOL_CLASSIC
+        assert device_protocol("neo") is PROTOCOL_NEO
+        assert device_protocol("classic") is PROTOCOL_CLASSIC
+        assert device_protocol("future") is PROTOCOL_CLASSIC
+        # A node with no entry at all, as during removal.
+        assert device_protocol("nobody") is PROTOCOL_CLASSIC
 
 
 class TestCleanupIntegration:

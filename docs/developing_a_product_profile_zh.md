@@ -152,8 +152,9 @@ Profile 中声明，对应实体不会生成，且不产生错误提示。
 并修改，步骤如下：
 
 1. **复制现有定义。** 节点上报的每种设备类型，在
-   `custom_components/esp_weaver/device_profiles/espressif/` 下均有一份以
-   类型命名的文件（`lightbulb.yaml`、`switch.yaml` 等）。将该文件的整个
+   `custom_components/esp_weaver/device_profiles/espressif/classic/` 下均有一份以
+   类型命名的文件（`lightbulb.yaml`、`switch.yaml` 等）；ESP RainMaker Neo 固件对部分
+   参数的上报不同，用 `espressif/neo/` 下的同名文件。将该文件的整个
    `- type: ...` 块复制到本文件的 `devices:` 下，每种类型复制一块。
    某类型无现成文件时，应以结构最接近的定义为基础进行修改。
 2. **对照固件调整。** 使 `type` 与固件上报的设备类型一致、每个 `param`

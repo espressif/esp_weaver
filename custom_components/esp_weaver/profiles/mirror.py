@@ -158,7 +158,8 @@ async def async_download_candidate(
 class RepositoryMirror:
     """The repository's index, and the content of the products looked at.
 
-    One record per product id. Every record carries what the index said -
+    One record per file, by its path: a product filed for each RainMaker SDK
+    has one id and two records. Every record carries what the index said -
     label, model, path, url and the hash the file is promised to have. A
     record has ``content`` once the file was downloaded; it is stale when the
     content's hash is no longer the promised one, and is offered as it is
@@ -201,11 +202,13 @@ class RepositoryMirror:
                     content = None
             listing = {**record, "content": content}
             try:
-                self._candidate(listing)
+                candidate = self._candidate(listing)
             except (KeyError, TypeError) as err:
                 _LOGGER.warning("Repository copy of %s is dropped: %s", key, err)
                 continue
-            self._products[key] = listing
+            # By path, whatever the record was written under: version 0.0.2
+            # and earlier kept one record per product id.
+            self._products[candidate.location] = listing
         synced_at = data.get(KEY_SYNCED_AT)
         self.synced_at = synced_at if isinstance(synced_at, str) else None
         source = data.get(KEY_SOURCE)
@@ -277,20 +280,29 @@ class RepositoryMirror:
             self.sync_error = error
             return error
 
+        # A file the repository moved (into ``classic/``, say) is the content
+        # already held, as long as it is still what the index promises.
+        moved = {
+            (record["vendor"], record["product"], record.get(KEY_HELD_HASH)): record
+            for record in self._products.values()
+            if record.get("content") is not None
+        }
         records: dict[str, dict[str, Any]] = {}
         for candidate in listed:
-            kept = self._products.get(candidate.id)
+            kept = self._products.get(candidate.location) or moved.get(
+                (candidate.vendor, candidate.product, candidate.hash)
+            )
             listing = self._record(candidate)
             if kept is not None:
                 # The index's word on the product, the content already held.
                 listing["content"] = kept.get("content")
                 listing[KEY_HELD_HASH] = kept.get(KEY_HELD_HASH)
-            records[candidate.id] = listing
+            records[candidate.location] = listing
         self._products = records
 
-        held = [c for c in listed if records[c.id].get("content") is not None]
+        held = [c for c in listed if records[c.location].get("content") is not None]
         failed = await self._async_download(
-            hass, [c for c in held if self._wanted(records[c.id])]
+            hass, [c for c in held if self._wanted(records[c.location])]
         )
         self.synced_at = datetime.now(UTC).isoformat()
         await self._async_save()
@@ -336,7 +348,7 @@ class RepositoryMirror:
             CatalogError: Nothing is held and the file could not be fetched, or
                 is not a profile.
         """
-        record = self._products.get(candidate.id)
+        record = self._products.get(candidate.location)
         if record is None or not self._wanted(record):
             if candidate.content is not None:
                 return candidate
@@ -354,7 +366,7 @@ class RepositoryMirror:
         # Looked up again: a sync that ran during the download may have
         # replaced the record, and the one held before it would be written
         # into nothing.
-        if (record := self._products.get(candidate.id)) is not None:
+        if (record := self._products.get(candidate.location)) is not None:
             record["content"] = fetched.content
             record[KEY_HELD_HASH] = fetched.hash
             await self._async_save()
@@ -387,7 +399,7 @@ class RepositoryMirror:
         failed: list[str] = []
         for candidate, result in zip(wanted, results, strict=True):
             if isinstance(result, ProductCandidate):
-                record = self._products[candidate.id]
+                record = self._products[candidate.location]
                 record["content"] = result.content
                 record[KEY_HELD_HASH] = result.hash
             else:

@@ -5,7 +5,10 @@
 """What the repository's ``index.json`` says about its files, computed from them.
 
 The profile repository (``espressif/esp-weaver-profiles``) is
-``vendors/<vendor>/<product>.yaml`` and nothing else the integration reads.
+``vendors/<vendor>/<group>/<product>.yaml``, the group being the RainMaker SDK
+the file is for (``classic``, ``neo``), and nothing else the integration
+reads. Every product file is in one of the two; none sits directly under its
+vendor.
 ``tools/build_profile_index.py`` runs this over the files on disk and writes
 the result: the published index on ``master``, and an index per pull request
 that the repository's CI publishes for the integration to read before the
@@ -26,10 +29,22 @@ from typing import Any, Final
 
 import voluptuous as vol
 
-from .product import CATEGORY_UNKNOWN, SOURCE_REPO, ProductCandidate, product_id
+from .product import (
+    CATEGORY_UNKNOWN,
+    GROUP_NEO,
+    PROFILE_GROUPS,
+    SOURCE_REPO,
+    ProductCandidate,
+    product_id,
+)
 from .schema import HASH_LENGTH, SLUG, YAML_SUFFIXES, ProfileError, parse_profile
 
 VENDORS_DIR: Final = "vendors"
+# How a product file's place in the repository is spelled in a refusal.
+PROFILE_PATH_SHAPE: Final = (
+    f"{VENDORS_DIR}/<vendor>/<group>/<product>.yaml, <group> being one of "
+    f"{', '.join(sorted(PROFILE_GROUPS))}"
+)
 INDEX_FILE: Final = "index.json"
 INDEX_VERSION: Final = 1
 
@@ -37,6 +52,12 @@ GITHUB_RAW: Final = "https://raw.githubusercontent.com"
 # An index lists every product in the repository in a few hundred bytes each;
 # it has no business being larger.
 MAX_INDEX_SIZE: Final = 2 * 1024 * 1024
+
+# What ESP RainMaker Neo's SDK accepts as the id of a device, a service or a
+# parameter: 15 bytes at most, the length of the NVS key it is kept under, and
+# no ".", which separates the ids in a path. The classic SDK has neither limit.
+NEO_ID_MAX_BYTES: Final = 15
+NEO_ID_SEPARATOR: Final = "."
 
 _REPO: Final = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9_.-]+")
 _SHA: Final = re.compile(r"[0-9a-f]{40}")
@@ -118,16 +139,18 @@ INDEX_SCHEMA: Final = vol.Schema(
 def is_profile_path(path: str) -> bool:
     """Say whether a path, relative to the repository root, is a product file.
 
-    ``vendors/<vendor>/<product>.yaml``, and not a dotfile: a leading dot is
-    ``.gitkeep`` holding an empty directory, or an editor's backup.
+    ``vendors/<vendor>/<group>/<product>.yaml``, the group being one of
+    ``PROFILE_GROUPS``, and not a dotfile. A file directly under its vendor is
+    not one: every product file says which SDK's devices it is for.
     """
     parts = PurePosixPath(path).parts
     return (
-        len(parts) == 3
+        len(parts) == 4
         and parts[0] == VENDORS_DIR
         and not parts[1].startswith(".")
-        and not parts[2].startswith(".")
-        and PurePosixPath(parts[2]).suffix in YAML_SUFFIXES
+        and parts[2] in PROFILE_GROUPS
+        and not parts[3].startswith(".")
+        and PurePosixPath(parts[3]).suffix in YAML_SUFFIXES
     )
 
 
@@ -146,6 +169,41 @@ def _check_edges(path: str, key: str, value: str) -> None:
         raise ProfileError(f"{path}: {key} {value!r} starts or ends with whitespace")
 
 
+def neo_id_problem(name: str) -> str | None:
+    """Say why Neo firmware cannot report a device or parameter under ``name``, or None."""
+    if NEO_ID_SEPARATOR in name:
+        return f"contains {NEO_ID_SEPARATOR!r}"
+    if (length := len(name.encode("utf-8"))) > NEO_ID_MAX_BYTES:
+        return f"is {length} bytes long, over the {NEO_ID_MAX_BYTES} an id may have"
+    return None
+
+
+def _check_neo_ids(path: str, content: dict[str, Any]) -> None:
+    """Reject a file for Neo firmware that names what Neo firmware cannot report.
+
+    Neo's SDK refuses to create a device, service or parameter under such an
+    id, so the entity that names it would be created on no device at all.
+    """
+    blocks = [*(content.get("devices") or []), *(content.get("services") or [])]
+    for block in blocks:
+        if (name := block.get("name")) and (problem := neo_id_problem(name)):
+            raise ProfileError(
+                f"{path}: {block['type']} is narrowed to the name {name!r}, "
+                f"which {problem} on ESP RainMaker Neo"
+            )
+        for entity in block.get("entities") or []:
+            attributes = {
+                **(entity.get("attributes") or {}),
+                **(entity.get("extra_attributes") or {}),
+            }
+            for attribute in attributes.values():
+                if problem := neo_id_problem(attribute["param"]):
+                    raise ProfileError(
+                        f"{path}: {entity['name']!r} reads the parameter "
+                        f"{attribute['param']!r}, which {problem} on ESP RainMaker Neo"
+                    )
+
+
 def index_products(files: Iterable[tuple[str, str]]) -> list[ProductCandidate]:
     """Return one candidate per file, in path order, each with its content.
 
@@ -154,23 +212,26 @@ def index_products(files: Iterable[tuple[str, str]]) -> list[ProductCandidate]:
             and its text.
 
     Raises:
-        ProfileError: A path is not ``vendors/<vendor>/<product>.yaml``; a file
-            does not validate; its ``vendor``/``product`` disagree with the
-            directory it sits in (the path is the identity the repository is
-            organised by, so the two have to agree); its ``label`` or ``model``
-            has whitespace at an end; or two of one vendor's files show the
-            same name in the list. The list is where the user tells products
-            apart, so a vendor's names have to differ.
+        ProfileError: A path is not
+            ``vendors/<vendor>/<group>/<product>.yaml``; a file does not
+            validate; its ``vendor``/``product`` disagree with the vendor
+            directory and the file name; its ``label`` or ``model`` has
+            whitespace at an end; a file under ``neo/`` names a device or a
+            parameter by an id Neo firmware cannot have; two files in one
+            place describe the same
+            product; or two of one vendor's products show the same name. A
+            product's files for the two SDKs are one product and may share
+            a name.
     """
     products: list[ProductCandidate] = []
-    # Where each name a vendor's list would show came from, to name both
-    # files when a second one shows the same.
-    shown: dict[tuple[str, str], str] = {}
+    # Which product each name a vendor's list would show stands for, and the
+    # file that said so, to name both files when another product shows it.
+    shown: dict[tuple[str, str], tuple[str, str]] = {}
+    # The file each product has in each group, to name both when there are two.
+    filed: dict[tuple[str, str], str] = {}
     for path, text in sorted(files):
         if not is_profile_path(path):
-            raise ProfileError(
-                f"{path}: expected {VENDORS_DIR}/<vendor>/<product>.yaml"
-            )
+            raise ProfileError(f"{path}: expected {PROFILE_PATH_SHAPE}")
         parts = PurePosixPath(path)
         vendor, product = parts.parts[1], parts.stem
 
@@ -189,18 +250,24 @@ def index_products(files: Iterable[tuple[str, str]]) -> list[ProductCandidate]:
         for language, label in candidate.vendor_labels.items():
             _check_edges(path, f"vendor_labels.{language}", label)
         _check_edges(path, "model", candidate.model)
-        name = (vendor, _shown(candidate.name))
-        if (other := shown.get(name)) is not None:
+        if candidate.group == GROUP_NEO:
+            _check_neo_ids(path, parsed.validated)
+        place = (candidate.id, candidate.group)
+        if (other := filed.get(place)) is not None:
             raise ProfileError(
-                f"{path} and {other} both show as {name[1]!r} in {vendor}'s list; "
-                "change the label or model of one"
+                f"{path} and {other} are both {candidate.id}; a product has one "
+                "file in a directory"
             )
-        shown[name] = path
+        filed[place] = path
+        name = (vendor, _shown(candidate.name))
+        if (named := shown.get(name)) is not None and named[0] != candidate.id:
+            raise ProfileError(
+                f"{path} and {named[1]} both show as {name[1]!r} in {vendor}'s "
+                "list; change the label or model of one"
+            )
+        shown.setdefault(name, (candidate.id, path))
         products.append(candidate)
 
-    ids = [candidate.id for candidate in products]
-    if len(ids) != len(set(ids)):
-        raise ProfileError("two files map to the same product id")
     return products
 
 

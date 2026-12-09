@@ -20,6 +20,7 @@ from ..profiles import (
     SOURCE_REPO,
     CatalogError,
     ProductCandidate,
+    ProductLine,
     ProfileCatalog,
     async_fetch_content,
     async_refresh_catalog,
@@ -28,6 +29,7 @@ from ..profiles import (
     build_preview,
     misfit,
     reported_model,
+    sdk_misfit,
     setup_report,
 )
 from .const import (
@@ -99,39 +101,34 @@ def _vendor_labels(vendors: Iterable[str], names: dict[str, str]) -> dict[str, s
 
 
 def _profile_labels(
-    candidates: list[ProductCandidate],
+    lines: list[ProductLine],
     source_names: dict[str, str],
     language: str,
 ) -> dict[str, str]:
-    """Return the line of each candidate in a vendor's product list, by key.
+    """Return how each line of a vendor's product list reads, by the line's key.
 
-    A line is the product as the user reads it: "Lightbulb-A10". Where the
-    list holds the same product in more than one version (identical copies
-    are already one line; see ``ProfileCatalog.listed``), each of those lines
-    says where its version is from in a word - "[built-in]", "[repository]",
-    "[your folder]", "[cached]" - and nothing more: the user picks, nothing is
-    chosen for them, and a path or hash would only be noise. A product with
-    one version is not marked at all, however many places the vendor's other
-    products come from. Only when two lines would still read the same - two
-    files in the folder describing one product differently, two kept copies -
-    is the file name, or the copy's hash, added to tell them apart.
+    A line is the product as the user reads it, "Lightbulb-A10", whatever SDKs
+    it has a file for. A product held in more than one version has each line
+    marked with where it is from ("[built-in]", "[repository]", "[your
+    folder]", "[cached]"); lines that would still read the same also get the
+    file name or the copy's hash.
     """
-    places = Counter(candidate.id for candidate in candidates)
+    places = Counter(line.head.id for line in lines)
     labels = {
-        candidate.key: (
-            f"{candidate.localized_name(language)}  "
-            f"[{source_names.get(candidate.source, candidate.source)}]"
-            if places[candidate.id] > 1
-            else candidate.localized_name(language)
+        line.key: (
+            f"{line.head.localized_name(language)}  "
+            f"[{source_names.get(line.head.source, line.head.source)}]"
+            if places[line.head.id] > 1
+            else line.head.localized_name(language)
         )
-        for candidate in candidates
+        for line in lines
     }
     repeated = {label for label, n in Counter(labels.values()).items() if n > 1}
-    for candidate in candidates:
-        if (label := labels[candidate.key]) not in repeated:
+    for line in lines:
+        if (label := labels[line.key]) not in repeated:
             continue
-        detail = candidate.location or candidate.hash
-        labels[candidate.key] = (
+        detail = line.head.location or line.head.hash
+        labels[line.key] = (
             f"{label[:-1]}: {detail}]"
             if label.endswith("]")
             else f"{label}  [{detail}]"
@@ -156,6 +153,11 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         # Whether the node's model is held against the product; the local path
         # clears it for a device whose mDNS record carried no model.
         self._identity_advertised: bool = True
+        # The node's SDK, "classic" or "neo"; None until it is known.
+        self._sdk: str | None = None
+        # The line the user picked, and the edition of it the node is bound
+        # to: the one for the node's SDK, the line's head until that is known.
+        self._line: ProductLine | None = None
         self._chosen: ProductCandidate | None = None
         self._report: dict[str, Any] | None = None
         # The vendor picked in the first step; the second lists its products.
@@ -250,9 +252,11 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         )
         async_sync_binding_issues(self.hass, self._catalog)
         self._vendor = None
-        vendors = self._catalog.vendors()
+        # Once the node's SDK is known (rebinding an entry), a vendor with no
+        # product for it is left off, as its products are.
+        vendors = self._catalog.vendors(self._sdk)
         vendor_names: dict[str, str] = {}
-        for candidate in self._catalog.listed():
+        for candidate in self._catalog.sorted():
             name = candidate.localized_vendor(self.hass.config.language)
             # A profile without display metadata must not overwrite the
             # localized name supplied by another product of the same vendor.
@@ -288,7 +292,7 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
                 PLACEHOLDER_VENDOR_COUNT: str(len(vendors)),
                 # Keep placeholders used by earlier translations so a
                 # frontend translation cache cannot break during an upgrade.
-                PLACEHOLDER_PRODUCT_COUNT: str(len(self._catalog.listed())),
+                PLACEHOLDER_PRODUCT_COUNT: str(len(self._catalog.lines(sdk=self._sdk))),
                 PLACEHOLDER_REPOSITORY: repository,
                 PLACEHOLDER_CURRENT: current or NOTHING,
                 PLACEHOLDER_RESULT: result,
@@ -303,7 +307,7 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         # Read when the vendor form was shown, which is the only way here.
         assert self._catalog is not None
         vendor = self._vendor_by_label.get(vendor or "", vendor)
-        if not vendor or vendor not in self._catalog.vendors():
+        if not vendor or vendor not in self._catalog.vendors(self._sdk):
             return ERROR_VENDOR_UNKNOWN
         self._vendor = vendor
         return None
@@ -323,21 +327,21 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
             current: The product the device is bound to today.
         """
         assert self._catalog is not None
-        candidates = self._catalog.listed(self._vendor)
+        # Once the node's SDK is known (a rebind), products with no edition
+        # for it are left off the list.
+        lines = self._catalog.lines(self._vendor, self._sdk)
         vendor_name = (
-            candidates[0].localized_vendor(self.hass.config.language)
-            if candidates
+            lines[0].head.localized_vendor(self.hass.config.language)
+            if lines
             else self._vendor or NOTHING
         )
         labels = _profile_labels(
-            candidates,
+            lines,
             await self._async_source_names(),
             self.hass.config.language,
         )
         self._profile_by_label = {label: key for key, label in labels.items()}
-        options = _options_shown_as_labels(
-            [labels[candidate.key] for candidate in candidates]
-        )
+        options = _options_shown_as_labels([labels[line.key] for line in lines])
         repository = await self._async_repository_notice()
 
         # The vendor list is always the step before, in both flows.
@@ -361,7 +365,7 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
             errors=errors or {},
             description_placeholders={
                 PLACEHOLDER_VENDOR: vendor_name,
-                PLACEHOLDER_PRODUCT_COUNT: str(len(candidates)),
+                PLACEHOLDER_PRODUCT_COUNT: str(len(lines)),
                 # Kept for compatibility with translations cached before the
                 # repository notice was removed from this page.
                 PLACEHOLDER_REPOSITORY: repository,
@@ -372,24 +376,39 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
     async def _async_choose_profile(self, candidate_key: str | None) -> str | None:
         """Take the user's choice and fetch its content; return any form error.
 
-        The form posts the line the user picked; a candidate key is taken as
-        it is. Typed text that is neither is an unknown product.
+        The form posts the line shown; a candidate key is accepted as well.
+        Every edition on the line is fetched, since the node's SDK may not be
+        known yet.
         """
         assert self._catalog is not None
         candidate_key = self._profile_by_label.get(candidate_key or "", candidate_key)
-        candidate = self._catalog.get(candidate_key or "")
-        if candidate is None:
+        line = self._catalog.line_of(candidate_key or "")
+        if line is None:
             return ERROR_PROFILE_UNKNOWN
 
-        try:
-            fetched = await async_fetch_content(self.hass, candidate)
-        except CatalogError as err:
-            _LOGGER.warning("Profile %s could not be fetched: %s", candidate.id, err)
-            return ERROR_PROFILE_FETCH_FAILED
+        fetched: list[ProductCandidate] = []
+        for edition in line.editions:
+            try:
+                fetched.append(await async_fetch_content(self.hass, edition))
+            except CatalogError as err:
+                _LOGGER.warning("Profile %s could not be fetched: %s", edition.id, err)
+                return ERROR_PROFILE_FETCH_FAILED
 
-        self._chosen = fetched
-        self._report = None
+        self._line = ProductLine(tuple(fetched))
+        self._settle_edition()
         return None
+
+    def _settle_edition(self) -> None:
+        """Choose the edition of the picked line for the node's SDK.
+
+        Called when the line is picked and whenever the node's SDK becomes
+        known. The head stands until then, and where the line has no edition
+        for the SDK, which ``_misfit`` refuses.
+        """
+        if self._line is None:
+            return
+        self._chosen = self._line.for_sdk(self._sdk) or self._line.head
+        self._report = None
 
     async def _async_rehearse(self) -> None:
         """Work out what the chosen product would build for the node, if not done."""
@@ -417,10 +436,12 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         """Return why the node read is not the chosen product's, or None.
 
         The check that counts: the mDNS record was only a headline, and a
-        cloud device gave none. A device that advertised no model is not
-        judged: its firmware reports its project name, which names no product.
+        cloud device gave none. The SDK is judged first; the model only when
+        the device advertised one.
         """
         assert self._chosen is not None
+        if (reason := sdk_misfit(self._chosen, self._sdk)) is not None:
+            return reason
         if not self._identity_advertised:
             return None
         return misfit(self._chosen, reported_model(self._node_config))

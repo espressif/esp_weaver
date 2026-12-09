@@ -37,8 +37,20 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+# Where esp_local_ctrl answers, and the block of its version document that
+# describes it. RainMaker Neo has endpoints of its own, so these are defaults.
+VERSION_ENDPOINT = "esp_local_ctrl/version"
+VERSION_BLOCK = "local_ctrl"
+SESSION_ENDPOINT = "esp_local_ctrl/session"
+
+
 async def build_security(
-    tp: "Transport", secver: int, pop: str
+    tp: "Transport",
+    secver: int,
+    pop: str,
+    *,
+    version_endpoint: str = VERSION_ENDPOINT,
+    version_block: str = VERSION_BLOCK,
 ) -> "security.Security | None":
     """Return the crypto that matches the firmware on the other end.
 
@@ -58,7 +70,9 @@ async def build_security(
     """
     sec_patch_ver = 0
     if secver >= 1:
-        sec_patch_ver = await get_sec_patch_ver(tp) or 0
+        sec_patch_ver = (
+            await get_sec_patch_ver(tp, version_endpoint, version_block) or 0
+        )
         _LOGGER.debug("Device reports sec_ver=%s sec_patch_ver=%s", secver, sec_patch_ver)
 
     if secver == SECURITY_MODE_SRP6A:
@@ -88,31 +102,40 @@ async def get_transport(sel_transport: str, service_name: str):
         return None
 
 
-async def version_info(tp: "Transport") -> dict[str, Any] | None:
-    """Ask the ``esp_local_ctrl/version`` endpoint and return its ``local_ctrl`` block.
+async def version_info(
+    tp: "Transport",
+    endpoint: str = VERSION_ENDPOINT,
+    block_name: str = VERSION_BLOCK,
+) -> dict[str, Any] | None:
+    """Ask the version endpoint and return the block that describes the protocol.
 
-    The endpoint is unencrypted, so it can be read before any session exists.
+    ``esp_local_ctrl/version`` and its ``local_ctrl`` block by default. The
+    endpoint is unencrypted, so it can be read before any session exists.
 
     Returns:
         The block, empty if the answer was not JSON, or None if the device could
         not be asked.
     """
     try:
-        response = await tp.send_data("esp_local_ctrl/version", "---")
+        response = await tp.send_data(endpoint, "---")
     except RuntimeError as err:
-        _LOGGER.error("Failed to read esp_local_ctrl/version: %s", err)
+        _LOGGER.error("Failed to read %s: %s", endpoint, err)
         return None
     try:
         info = json.loads(response)
     except ValueError:
         return {}
-    block = info.get("local_ctrl", {}) if isinstance(info, dict) else {}
+    block = info.get(block_name, {}) if isinstance(info, dict) else {}
     return block if isinstance(block, dict) else {}
 
 
-async def get_sec_patch_ver(tp: "Transport") -> int | None:
+async def get_sec_patch_ver(
+    tp: "Transport",
+    endpoint: str = VERSION_ENDPOINT,
+    block_name: str = VERSION_BLOCK,
+) -> int | None:
     """Get security patch version from device, 0 if it does not state one."""
-    info = await version_info(tp)
+    info = await version_info(tp, endpoint, block_name)
     if info is None:
         return None
     return info.get("sec_patch_ver", 0)
@@ -121,7 +144,9 @@ async def get_sec_patch_ver(tp: "Transport") -> int | None:
 MAX_HANDSHAKE_ATTEMPTS = 10
 
 
-async def establish_session(tp: "Transport", sec: "Security") -> bool:
+async def establish_session(
+    tp: "Transport", sec: "Security", endpoint: str = SESSION_ENDPOINT
+) -> bool:
     """Establish security session with device."""
     try:
         response = None
@@ -136,7 +161,7 @@ async def establish_session(tp: "Transport", sec: "Security") -> bool:
             request = sec.security_session(response)
             if request is None:
                 break
-            response = await tp.send_data("esp_local_ctrl/session", request)
+            response = await tp.send_data(endpoint, request)
             if response is None:
                 return False
         return True

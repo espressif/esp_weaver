@@ -12,13 +12,14 @@ was added. Only what the rest of the integration uses is exported here.
 
 from .binding import EntityBinding, ParamBinding, ThresholdRole
 from .catalog import (
+    ProductLine,
     ProfileCatalog,
     async_fetch_content,
     async_get_catalog,
     async_refresh_catalog,
 )
 from .download import MAX_PROFILE_SIZE
-from .fit import MISFIT_MODEL, misfit, reported_model
+from .fit import MISFIT_MODEL, MISFIT_SDK, misfit, reported_model, sdk_misfit
 from .github import RepositoryRef
 from .importer import async_import_profile, async_save_profile
 from .loader import CUSTOM_PROFILE_DIR, PROBLEM_MISPLACED, PROFILE_DIR
@@ -34,10 +35,11 @@ from .product import (
     category_of,
 )
 from .resolver import resolve_bindings
-from .schema import MODEL_GENERIC, THRESHOLD_END_MIN
+from .schema import INTEGER_DATA_TYPES, MODEL_GENERIC, THRESHOLD_END_MIN
 from .selection import (
     ISSUE_DATA_HASH,
     ISSUE_DATA_PRODUCT,
+    ISSUE_DATA_SDK,
     ISSUE_DATA_SOURCE,
     OPTION_PROFILE,
     DeviceIdentity,
@@ -57,11 +59,14 @@ from .selection import (
 __all__ = [
     "CATEGORY_ORDER",
     "CUSTOM_PROFILE_DIR",
+    "INTEGER_DATA_TYPES",
     "ISSUE_DATA_HASH",
     "ISSUE_DATA_PRODUCT",
+    "ISSUE_DATA_SDK",
     "ISSUE_DATA_SOURCE",
     "MAX_PROFILE_SIZE",
     "MISFIT_MODEL",
+    "MISFIT_SDK",
     "MODEL_GENERIC",
     "OPTION_PROFILE",
     "PROBLEM_MISPLACED",
@@ -78,6 +83,7 @@ __all__ = [
     "EntityBinding",
     "ParamBinding",
     "ProductCandidate",
+    "ProductLine",
     "ProfileBinding",
     "ProfileCatalog",
     "ProfileMissingError",
@@ -103,5 +109,6 @@ __all__ = [
     "options_with_binding",
     "reported_model",
     "resolve_bindings",
+    "sdk_misfit",
     "setup_report",
 ]

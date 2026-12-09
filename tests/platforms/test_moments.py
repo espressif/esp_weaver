@@ -205,10 +205,11 @@ class TestDateTime:
 
         assert entity.native_value is None
 
-    def test_reads_epoch_seconds(self, coordinator: MagicMock) -> None:
+    @pytest.mark.parametrize("data_type", ["int", "int64"])
+    def test_reads_epoch_seconds(self, coordinator: MagicMock, data_type: str) -> None:
         """Firmware that keeps a clock reports a count, not a string."""
         entity = self._entity(
-            coordinator, report={self.PARAM: 1767225600}, data_type="int"
+            coordinator, report={self.PARAM: 1767225600}, data_type=data_type
         )
 
         assert entity.native_value == datetime.fromtimestamp(1767225600, UTC)
@@ -241,11 +242,12 @@ class TestDateTime:
             == datetime(2026, 8, 27, tzinfo=dt_util.get_default_time_zone()).utcoffset()
         )
 
+    @pytest.mark.parametrize("data_type", ["int", "int64"])
     async def test_writes_epoch_seconds_when_that_is_what_the_parameter_holds(
-        self, hass: HomeAssistant, coordinator: MagicMock
+        self, hass: HomeAssistant, coordinator: MagicMock, data_type: str
     ) -> None:
-        """A numeric parameter gets a number back."""
-        entity = self._entity(coordinator, hass, data_type="int")
+        """A numeric parameter gets a number back, RainMaker Neo's int64 included."""
+        entity = self._entity(coordinator, hass, data_type=data_type)
 
         await entity.async_set_value(datetime(2026, 1, 1, tzinfo=UTC))
 

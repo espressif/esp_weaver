@@ -2,14 +2,27 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for judging whether a product is for a device, from the model it reports."""
+"""Tests for judging whether a product is for a device, from its SDK and its model."""
 
+import pytest
+
+from custom_components.esp_weaver.iot.specs.protocols import (
+    PROTOCOL_CLASSIC,
+    PROTOCOL_NEO,
+)
 from custom_components.esp_weaver.profiles.fit import (
     MISFIT_MODEL,
+    MISFIT_SDK,
     misfit,
     reported_model,
+    sdk_misfit,
 )
-from custom_components.esp_weaver.profiles.product import ProductCandidate
+from custom_components.esp_weaver.profiles.product import (
+    GROUP_CLASSIC,
+    GROUP_NEO,
+    ProductCandidate,
+    profile_group,
+)
 from custom_components.esp_weaver.profiles.schema import (
     MODEL_GENERIC,
     parse_profile_document,
@@ -19,8 +32,11 @@ LIGHTBULB = "esp.device.lightbulb"
 SWITCH = "esp.device.switch"
 
 
-def _product(model: str, *types: str) -> ProductCandidate:
-    """Return a product of the given model declaring the given device types."""
+def _product(model: str, *types: str, location: str = "") -> ProductCandidate:
+    """Return a product of the given model declaring the given device types.
+
+    ``location`` is where its file is, which is what files it under a set.
+    """
     return ProductCandidate.from_parsed(
         parse_profile_document(
             {
@@ -36,7 +52,77 @@ def _product(model: str, *types: str) -> ProductCandidate:
             "acme/bulb",
         ),
         source="local",
+        location=location,
     )
+
+
+class TestProfileGroup:
+    """The set a product is filed under is read from where its file is."""
+
+    @pytest.mark.parametrize(
+        ("location", "group"),
+        [
+            # As the integration ships them, relative to its profile directory.
+            ("espressif/classic/switch.yaml", GROUP_CLASSIC),
+            ("espressif/neo/switch.yaml", GROUP_NEO),
+            # As the repository's index names them.
+            ("vendors/espressif/classic/switch.yaml", GROUP_CLASSIC),
+            ("vendors/espressif/neo/switch.yaml", GROUP_NEO),
+            ("espressif\\neo\\switch.yaml", GROUP_NEO),
+            # Directly under the vendor: filed under neither. The repository
+            # refuses such a file; the user's folder may hold one.
+            ("acme/plug.yaml", ""),
+            ("vendors/acme/plug.yaml", ""),
+            # A vendor, or a file, named like a set is not in one.
+            ("neo/plug.yaml", ""),
+            ("vendors/neo/plug.yaml", ""),
+            ("acme/neo.yaml", ""),
+            # A file of the user's own, and a copy with no path at all.
+            ("plug.yaml", ""),
+            ("", ""),
+        ],
+    )
+    def test_the_directory_below_the_vendor_names_the_set(
+        self, location: str, group: str
+    ) -> None:
+        """``classic`` or ``neo`` between the vendor and the file, and nothing else."""
+        assert profile_group(location) == group
+
+    def test_a_product_knows_its_set(self) -> None:
+        """Said by the candidate, and in what diagnostics show of it."""
+        product = _product("*", SWITCH, location="acme/neo/bulb.yaml")
+
+        assert product.group == GROUP_NEO
+        assert product.describe()["group"] == GROUP_NEO
+
+
+class TestSdkMisfit:
+    """A product filed under a set is for devices of that SDK alone."""
+
+    @pytest.mark.parametrize(
+        ("location", "sdk", "expected"),
+        [
+            ("acme/classic/bulb.yaml", PROTOCOL_CLASSIC.key, None),
+            ("acme/neo/bulb.yaml", PROTOCOL_NEO.key, None),
+            ("acme/classic/bulb.yaml", PROTOCOL_NEO.key, MISFIT_SDK),
+            ("acme/neo/bulb.yaml", PROTOCOL_CLASSIC.key, MISFIT_SDK),
+            # Filed under neither: for either.
+            ("acme/bulb.yaml", PROTOCOL_CLASSIC.key, None),
+            ("acme/bulb.yaml", PROTOCOL_NEO.key, None),
+            # The device's SDK not known yet: nothing is ruled out.
+            ("acme/classic/bulb.yaml", None, None),
+            ("acme/neo/bulb.yaml", None, None),
+        ],
+    )
+    def test_the_set_is_held_against_the_sdk_the_device_was_found_under(
+        self, location: str, sdk: str | None, expected: str | None
+    ) -> None:
+        """The protocol's key and the set's name are the same word."""
+        assert sdk_misfit(_product("*", SWITCH, location=location), sdk) == expected
+
+    def test_the_sets_are_named_as_the_protocols_are_keyed(self) -> None:
+        """What ties a directory to an mDNS service is this one pair of names."""
+        assert (PROTOCOL_CLASSIC.key, PROTOCOL_NEO.key) == (GROUP_CLASSIC, GROUP_NEO)
 
 
 class TestReportedModel:

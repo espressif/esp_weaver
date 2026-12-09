@@ -56,18 +56,33 @@ class TestProfilePaths:
     @pytest.mark.parametrize(
         ("path", "expected"),
         [
-            ("vendors/acme/plug.yaml", True),
-            ("vendors/acme/plug.yml", True),
+            ("vendors/acme/classic/plug.yaml", True),
+            ("vendors/acme/classic/plug.yml", True),
+            ("vendors/acme/neo/plug.yaml", True),
+            ("vendors/neo/classic/plug.yaml", True),
+            ("vendors/acme/plug.yaml", False),
+            ("vendors/acme/plug.yml", False),
+            ("vendors/neo/plug.yaml", False),
             ("vendors/.gitkeep", False),
             ("vendors/acme/.plug.yaml.swp", False),
             ("vendors/acme/README.md", False),
             ("vendors/acme/deeper/plug.yaml", False),
+            ("vendors/acme/neo/.plug.yaml.swp", False),
+            ("vendors/acme/neo/README.md", False),
+            ("vendors/acme/neo/deeper/plug.yaml", False),
             ("index.json", False),
             ("README.md", False),
         ],
     )
-    def test_only_a_vendor_s_yaml_counts(self, path: str, expected: bool) -> None:
-        """A product is a YAML file one level under a vendor, and not a dotfile."""
+    def test_only_a_yaml_under_classic_or_neo_counts(
+        self, path: str, expected: bool
+    ) -> None:
+        """A product is a YAML file under its vendor's classic or neo set.
+
+        Not a file directly under the vendor, not a dotfile, and not under
+        any other directory. A vendor may itself be named like a set: the set
+        is the directory below the vendor.
+        """
         assert is_profile_path(path) is expected
 
 
@@ -87,7 +102,7 @@ class TestIndexing:
 
         assert (first.id, second.id) == ("acme/other", "acme/plug")
         assert first.source == SOURCE_REPO
-        assert first.location == "vendors/acme/other.yaml"
+        assert first.location == "vendors/acme/classic/other.yaml"
         assert first.content is not None
         assert first.hash == content_hash(other)
         document = index_document([first, second])
@@ -101,27 +116,94 @@ class TestIndexing:
             "vendor_labels": {"zh-Hans": "阿克米"},
             "model": "T1",
             "category": second.category,
-            "path": "vendors/acme/plug.yaml",
+            "path": "vendors/acme/classic/plug.yaml",
             "hash": second.hash,
         }
         assert render_index(document).endswith("}\n")
 
-    def test_a_file_outside_the_layout_is_refused(self) -> None:
-        """Only vendors/<vendor>/<product>.yaml is a product."""
-        with pytest.raises(ProfileError, match="expected vendors/<vendor>"):
-            index_products([("vendors/acme/deeper/plug.yaml", "")])
+    @pytest.mark.parametrize(
+        "path", ["vendors/acme/deeper/plug.yaml", "vendors/acme/plug.yaml"]
+    )
+    def test_a_file_outside_the_layout_is_refused(self, path: str) -> None:
+        """Only vendors/<vendor>/<group>/<product>.yaml is a product.
+
+        A file directly under its vendor is refused like one in any other
+        directory: it does not say which SDK's devices it is for.
+        """
+        with pytest.raises(
+            ProfileError,
+            match="expected vendors/<vendor>/<group>/<product>.yaml, "
+            "<group> being one of classic, neo",
+        ):
+            index_products([(path, yaml.safe_dump(product_doc()))])
+
+    @pytest.mark.parametrize("group", ["classic", "neo"])
+    def test_a_file_under_a_set_is_the_vendors_product(self, group: str) -> None:
+        """The set says which SDK the product is for; it is no part of the id."""
+        doc = product_doc()
+        path = f"vendors/acme/{group}/plug.yaml"
+
+        [plug] = index_products([(path, yaml.safe_dump(doc))])
+
+        assert plug.id == "acme/plug"
+        assert plug.location == path
+        assert plug.group == group
+        assert index_document([plug])["products"][0]["path"] == path
+
+    def test_one_product_has_a_file_in_each_set(self) -> None:
+        """One id and one name in the list; the directory alone tells the files apart."""
+        text = yaml.safe_dump(product_doc())
+
+        products = index_products(
+            [
+                ("vendors/acme/classic/plug.yaml", text),
+                ("vendors/acme/neo/plug.yaml", text),
+            ]
+        )
+
+        assert {p.id for p in products} == {"acme/plug"}
+        assert {p.group for p in products} == {"classic", "neo"}
+
+    def test_a_products_files_are_listed_in_path_order(self) -> None:
+        """Every file is an entry of its own; none stands for another."""
+        text = yaml.safe_dump(product_doc())
+
+        products = index_products(
+            [
+                ("vendors/acme/neo/plug.yaml", text),
+                ("vendors/acme/classic/plug.yaml", text),
+            ]
+        )
+
+        assert [p.location for p in products] == [
+            "vendors/acme/classic/plug.yaml",
+            "vendors/acme/neo/plug.yaml",
+        ]
+
+    def test_two_products_in_different_sets_may_not_show_one_name(self) -> None:
+        """They would be two lines of the list reading the same."""
+        with pytest.raises(ProfileError, match="both show as 'Acme Plug-T1'"):
+            index_products(
+                [
+                    ("vendors/acme/classic/plug.yaml", yaml.safe_dump(product_doc())),
+                    (
+                        "vendors/acme/neo/socket.yaml",
+                        yaml.safe_dump(product_doc(product="socket")),
+                    ),
+                ]
+            )
 
     def test_the_file_has_to_agree_with_its_path(self) -> None:
         """The path is the identity the repository is organised by."""
         with pytest.raises(ProfileError, match="declares acme/plug but sits under"):
             index_products(
-                [("vendors/acme/socket.yaml", yaml.safe_dump(product_doc()))]
+                [("vendors/acme/classic/socket.yaml", yaml.safe_dump(product_doc()))]
             )
 
     def test_an_invalid_file_is_refused_with_the_schema_s_words(self) -> None:
         """What the integration would refuse, the index refuses."""
         with pytest.raises(ProfileError):
-            index_products([("vendors/acme/plug.yaml", "vendor: acme\n")])
+            index_products([("vendors/acme/classic/plug.yaml", "vendor: acme\n")])
 
     @pytest.mark.parametrize("key", ["product_label", "model", "vendor_label"])
     def test_blanks_at_an_end_are_refused(self, key: str) -> None:
@@ -158,14 +240,69 @@ class TestIndexing:
             index_products(files)
 
     def test_two_files_with_one_id_are_refused(self) -> None:
-        """plug.yaml and plug.yml are the same product twice."""
+        """plug.yaml and plug.yml in one directory are the same product twice."""
         files = [
             product_file(product_doc()),
-            ("vendors/acme/plug.yml", yaml.safe_dump(product_doc(label="Other name"))),
+            (
+                "vendors/acme/classic/plug.yml",
+                yaml.safe_dump(product_doc(label="Other name")),
+            ),
         ]
 
-        with pytest.raises(ProfileError, match="same product id"):
+        with pytest.raises(ProfileError, match="are both acme/plug"):
             index_products(files)
+
+    @staticmethod
+    def _reading(param: str, **block: Any) -> str:
+        """Return the product's text with its one parameter named as given."""
+        doc = product_doc()
+        doc["devices"][0].update(block)
+        doc["devices"][0]["entities"][0]["attributes"]["state"]["param"] = param
+        return yaml.safe_dump(doc)
+
+    @pytest.mark.parametrize(
+        ("param", "problem"),
+        [
+            ("Setpoint Temperature", "is 20 bytes long, over the 15"),
+            ("Fire Alarm State", "is 16 bytes long, over the 15"),
+            ("目标温度设定值", "is 21 bytes long, over the 15"),
+            ("Temp.Setpoint", "contains '.'"),
+        ],
+    )
+    def test_a_neo_file_cannot_name_a_parameter_neo_cannot_have(
+        self, param: str, problem: str
+    ) -> None:
+        """Neo's SDK refuses the id, so the entity would be on no device."""
+        files = [("vendors/acme/neo/plug.yaml", self._reading(param))]
+
+        with pytest.raises(ProfileError, match="reads the parameter") as refused:
+            index_products(files)
+
+        assert problem in str(refused.value)
+        assert "on ESP RainMaker Neo" in str(refused.value)
+
+    @pytest.mark.parametrize("param", ["Setpoint Temp", "Light Mode", "目标温度"])
+    def test_a_neo_file_names_an_id_of_up_to_fifteen_bytes(self, param: str) -> None:
+        """Fifteen bytes is the limit, not over it."""
+        [plug] = index_products([("vendors/acme/neo/plug.yaml", self._reading(param))])
+
+        assert plug.group == "neo"
+
+    def test_the_classic_sdk_has_no_such_limit(self) -> None:
+        """Classic firmware may report the name, so its file may read it."""
+        path = "vendors/acme/classic/plug.yaml"
+
+        [plug] = index_products([(path, self._reading("Setpoint Temperature"))])
+
+        assert plug.id == "acme/plug"
+
+    def test_a_neo_file_cannot_narrow_to_a_device_neo_cannot_have(self) -> None:
+        """A device's id has the same limit as a parameter's."""
+        text = self._reading("Power", name="Living Room Switch")
+
+        with pytest.raises(ProfileError, match="narrowed to the name"):
+            index_products([("vendors/acme/neo/plug.yaml", text)])
+        assert index_products([("vendors/acme/classic/plug.yaml", text)])
 
 
 class TestTheIndexDocument:
@@ -196,7 +333,7 @@ class TestTheIndexDocument:
         assert parsed.source is None
         assert parsed.error is None
         [plug] = parsed.products
-        assert plug.url == "https://example.com/profiles/vendors/acme/plug.yaml"
+        assert plug.url == "https://example.com/profiles/vendors/acme/classic/plug.yaml"
         assert plug.content is None
         assert plug.labels == {"zh-Hans": "Acme 插头"}
         assert plug.localized_vendor("zh-Hans") == "阿克米"
@@ -207,7 +344,9 @@ class TestTheIndexDocument:
 
         assert parsed.source == IndexSource(123, FORK, COMMIT)
         [plug] = parsed.products
-        assert plug.url == f"{GITHUB_RAW}/{FORK}/{COMMIT}/vendors/acme/plug.yaml"
+        assert (
+            plug.url == f"{GITHUB_RAW}/{FORK}/{COMMIT}/vendors/acme/classic/plug.yaml"
+        )
 
     def test_a_refusal_travels_in_the_index(self) -> None:
         """CI's words reach the integration in place of products."""
@@ -320,8 +459,10 @@ class TestReadingARef:
         assert [c.id for c in contents.products] == ["acme/other", "acme/plug"]
         plug = contents.products[1]
         assert plug.content is None
-        assert plug.url == f"{GITHUB_RAW}/{FORK}/{COMMIT}/vendors/acme/plug.yaml"
-        assert plug.location == "vendors/acme/plug.yaml"
+        assert (
+            plug.url == f"{GITHUB_RAW}/{FORK}/{COMMIT}/vendors/acme/classic/plug.yaml"
+        )
+        assert plug.location == "vendors/acme/classic/plug.yaml"
         assert aioclient_mock.call_count == 1
         assert (
             aioclient_mock.mock_calls[0][3]["Accept"]
@@ -384,7 +525,7 @@ class TestReadingARef:
         """The vendor sees the same refusal in the form as the pull request shows."""
         serve_ref(
             aioclient_mock,
-            error="vendors/acme/plug.yaml: label ' Padded' starts or ends with whitespace",
+            error="vendors/acme/classic/plug.yaml: label ' Padded' starts or ends with whitespace",
         )
 
         with pytest.raises(
@@ -447,11 +588,11 @@ class TestFollowingARef:
         [plug] = catalog.by_id("acme/plug")
         assert plug.source == SOURCE_REPO
         assert plug.content is None
-        assert plug.key == "repo:vendors/acme/plug.yaml"
+        assert plug.key == "repo:vendors/acme/classic/plug.yaml"
         data = hass_storage[STORAGE_KEY]["data"]
         assert data[KEY_SOURCE] == "#123"
         assert data[KEY_SOURCE_COMMIT] == COMMIT
-        assert data["products"]["acme/plug"]["content"] is None
+        assert data["products"]["vendors/acme/classic/plug.yaml"]["content"] is None
         assert aioclient_mock.call_count == 1
 
     async def test_a_picked_product_is_downloaded_from_the_commit(
@@ -469,7 +610,7 @@ class TestFollowingARef:
         assert fetched.content is not None
         assert fetched.hash == plug.hash
         assert aioclient_mock.mock_calls[-1][1].path == (
-            f"/{FORK}/{COMMIT}/vendors/acme/plug.yaml"
+            f"/{FORK}/{COMMIT}/vendors/acme/classic/plug.yaml"
         )
 
     async def test_a_new_commit_moves_a_held_product_to_the_new_file(

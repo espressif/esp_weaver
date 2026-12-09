@@ -39,6 +39,12 @@ class Transport(ABC):
     def close(self) -> None:
         """Release the connection. Safe to call more than once."""
 
+    def set_timeout(self, timeout: float) -> None:
+        """Bound how long one request may wait on the device from here on.
+
+        Transports with no timeout of their own to set need not override it.
+        """
+
     def reset_connection(self) -> None:
         """Forget any request-response state, keeping the connection open.
 

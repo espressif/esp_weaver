@@ -8,8 +8,9 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
 
-from ..const import CONF_IDENTITY_ADVERTISED, CONF_NODE_ID
+from ..const import CONF_IDENTITY_ADVERTISED, CONF_NODE_ID, CONF_PROTOCOL
 from ..data import domain_data
+from ..iot.specs.protocols import protocol_for_key
 from ..profiles import ProfileBinding, async_keep, options_with_binding
 from .const import (
     FIELD_ACTION,
@@ -42,6 +43,8 @@ class ESPWeaverOptionsFlow(ProfileChoiceMixin, OptionsFlow):
         self._identity_advertised = self.config_entry.data.get(
             CONF_IDENTITY_ADVERTISED, True
         )
+        # An entry that stores no protocol is classic, cloud entries included.
+        self._sdk = protocol_for_key(self.config_entry.data.get(CONF_PROTOCOL)).key
         api = domain_data(self.hass).api
         if api is None:
             return

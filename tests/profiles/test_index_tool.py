@@ -19,9 +19,9 @@ TOOL = Path(__file__).resolve().parents[2] / "tools" / "build_profile_index.py"
 
 
 def _repository(root: Path, *docs: dict) -> Path:
-    """Lay the documents out as a repository under ``root``."""
+    """Lay the documents out as a repository under ``root``, as classic products."""
     for doc in docs:
-        path = root / "vendors" / doc["vendor"] / f"{doc['product']}.yaml"
+        path = root / "vendors" / doc["vendor"] / "classic" / f"{doc['product']}.yaml"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(yaml.safe_dump(doc), encoding="utf-8")
     (root / "vendors").mkdir(parents=True, exist_ok=True)
@@ -71,7 +71,9 @@ class TestThePullRequestMode:
             COMMIT,
         )
         [plug] = parsed.products
-        assert plug.url == (f"{GITHUB_RAW}/{FORK}/{COMMIT}/vendors/acme/plug.yaml")
+        assert plug.url == (
+            f"{GITHUB_RAW}/{FORK}/{COMMIT}/vendors/acme/classic/plug.yaml"
+        )
 
     def test_a_refusal_is_written_into_the_index_and_fails_the_run(
         self, tmp_path: Path
@@ -117,6 +119,85 @@ class TestThePullRequestMode:
 
         assert result.returncode == 2
         assert "--pull" in result.stderr
+
+
+class TestSetsOfProducts:
+    """A vendor files every product under ``classic`` or ``neo``."""
+
+    def _grouped(self, root: Path, *files: tuple[str, dict]) -> Path:
+        """Lay documents out under the directories named, below their vendor."""
+        for directory, doc in files:
+            path = root / "vendors" / doc["vendor"] / directory
+            path.mkdir(parents=True, exist_ok=True)
+            (path / f"{doc['product']}.yaml").write_text(
+                yaml.safe_dump(doc), encoding="utf-8"
+            )
+        return root
+
+    def test_both_sets_are_indexed_with_their_paths(self, tmp_path: Path) -> None:
+        """The set is in the path; the id is the vendor and the file, as ever.
+
+        One product, a file in each set, an entry for each.
+        """
+        root = self._grouped(
+            tmp_path / "repo", ("classic", product_doc()), ("neo", product_doc())
+        )
+
+        result = _run(str(root))
+
+        assert result.returncode == 0, result.stderr
+        index = (root / "index.json").read_text(encoding="utf-8")
+        products = json.loads(index)["products"]
+        assert [(p["vendor"], p["product"], p["path"]) for p in products] == [
+            ("acme", "plug", "vendors/acme/classic/plug.yaml"),
+            ("acme", "plug", "vendors/acme/neo/plug.yaml"),
+        ]
+
+    @pytest.mark.parametrize("directory", ["other", "neo/deeper"])
+    def test_any_other_directory_is_refused(
+        self, tmp_path: Path, directory: str
+    ) -> None:
+        """A file the index would silently leave out is a mistake to be told of."""
+        root = self._grouped(tmp_path / "repo", (directory, product_doc()))
+
+        result = _run(str(root), "--validate")
+
+        assert result.returncode == 1
+        assert "expected vendors/<vendor>" in result.stderr
+
+    @pytest.mark.parametrize("suffix", [".yaml", ".yml"])
+    def test_a_product_file_directly_under_the_vendor_is_refused(
+        self, tmp_path: Path, suffix: str
+    ) -> None:
+        """Every product file says which SDK it is for by where it is filed."""
+        root = self._grouped(tmp_path / "repo", ("classic", product_doc()))
+        (root / "vendors" / "acme" / f"socket{suffix}").write_text(
+            yaml.safe_dump(product_doc(product="socket", label="Acme Socket")),
+            encoding="utf-8",
+        )
+
+        result = _run(str(root), "--validate")
+
+        assert result.returncode == 1
+        assert (
+            f"acme/socket{suffix}: expected vendors/<vendor>/<group>/<product>.yaml, "
+            "<group> being one of classic, neo"
+        ) in result.stderr
+
+    def test_a_document_beside_the_two_directories_is_left_alone(
+        self, tmp_path: Path
+    ) -> None:
+        """A vendor's notes are not product files; only YAML is judged."""
+        root = self._grouped(
+            tmp_path / "repo", ("classic", product_doc()), ("neo", product_doc())
+        )
+        (root / "vendors" / "acme" / "CONVENTIONS.md").write_text(
+            "# Notes\n", encoding="utf-8"
+        )
+
+        result = _run(str(root), "--validate")
+
+        assert result.returncode == 0, result.stderr
 
 
 class TestTheToolNeedsNoHomeAssistant:

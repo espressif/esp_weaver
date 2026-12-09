@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from zeroconf import ServiceBrowser
 
 from ..cloud import RainMakerCLIClient
-from ..discovery import MDNS_SERVICE_TYPE, GlobalMDNSListener
+from ..discovery import MDNS_SERVICE_TYPES, GlobalMDNSListener
 from ..host import IotHost
 from ..local_ctrl import local_ctrl
 from ..managers.availability_manager import AvailabilityManager
@@ -28,6 +28,7 @@ from ..managers.property_manager import (
 from ..parsers.property_parser import get_raw_params, without_pop
 from ..specs.device_specs import DEFAULT_PORT
 from ..specs.keys import CONNECTION_MODE_CLOUD, CONNECTION_MODE_LOCAL, KEY_PROPERTIES
+from ..specs.protocols import PROTOCOL_CLASSIC, LocalProtocol
 
 if TYPE_CHECKING:
     from zeroconf import Zeroconf
@@ -55,6 +56,7 @@ class ESPWeaverApi:  # pylint: disable=too-many-public-methods
         default_port: int = DEFAULT_PORT,
         event_dispatcher: Callable[[str, dict[str, Any]], None] | None = None,
         device_auth: Callable[[str], tuple[str, int]] | None = None,
+        device_protocol: Callable[[str], LocalProtocol] | None = None,
     ) -> None:
         """Initialize the ESP-Weaver API coordinator.
 
@@ -63,12 +65,17 @@ class ESPWeaverApi:  # pylint: disable=too-many-public-methods
             resolve_bindings: Turns a node's report into entity bindings.
             event_dispatcher: Called as ``(node_id, params)`` on every report.
             device_auth: Returns ``(pop, security_version)`` for a node.
+            device_protocol: Returns the local control protocol a node was set
+                up with. Without it every node is classic.
         """
         self.host = host
         self.default_port = default_port
         self.registry = DeviceRegistry(default_port)
+        self._device_protocol = device_protocol
 
-        self._availability = AvailabilityManager(host, self.registry, default_port)
+        self._availability = AvailabilityManager(
+            host, self.registry, default_port, device_protocol=self.protocol_of
+        )
         self._discovery = DeviceDiscoveryManager(host, self.registry, resolve_bindings)
         self._property = PropertyManager(
             self.registry,
@@ -80,6 +87,7 @@ class ESPWeaverApi:  # pylint: disable=too-many-public-methods
             message_handler_factory=self._active_report_handler,
             on_properties=self.publish_properties,
             device_auth=device_auth,
+            device_protocol=self.protocol_of,
         )
 
         # Inject connection callbacks after all managers are initialized
@@ -110,6 +118,12 @@ class ESPWeaverApi:  # pylint: disable=too-many-public-methods
             self._device_connection_modes.get(node_id, CONNECTION_MODE_LOCAL)
             == CONNECTION_MODE_CLOUD
         )
+
+    def protocol_of(self, node_id: str) -> LocalProtocol:
+        """Return the local control protocol a node was set up with."""
+        if self._device_protocol is None:
+            return PROTOCOL_CLASSIC
+        return self._device_protocol(node_id)
 
     def _get_cloud_client(self, node_id: str) -> RainMakerCLIClient | None:
         """Get the cloud client for a device."""
@@ -384,8 +398,10 @@ class ESPWeaverApi:  # pylint: disable=too-many-public-methods
         try:
             self._global_listener = GlobalMDNSListener(self.host, api=self)
             zc: Zeroconf = await self.host.zeroconf()
+            # One browser for every service a set-up node may announce itself
+            # under; the listener is told which with each announcement.
             self._global_browser = ServiceBrowser(
-                zc, MDNS_SERVICE_TYPE, self._global_listener
+                zc, list(MDNS_SERVICE_TYPES), self._global_listener
             )
             _LOGGER.info("ESP-Weaver API services started with mDNS browser")
         except (OSError, RuntimeError, ValueError) as err:

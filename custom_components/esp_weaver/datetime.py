@@ -18,7 +18,7 @@ from .helpers.moments import format_datetime, parse_datetime
 PARALLEL_UPDATES: Final = 1
 
 # The data types that mean a count of seconds since the epoch rather than text.
-EPOCH_TYPES: Final[frozenset[str]] = frozenset({"int", "float"})
+EPOCH_TYPES: Final[frozenset[str]] = frozenset({"int", "int64", "float"})
 
 
 class ESPWeaverDateTime(ESPWeaverMomentEntity[datetime], DateTimeEntity):

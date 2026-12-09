@@ -22,7 +22,8 @@ from ..iot.client.security_validator import ESPSecurityManager
 from ..iot.discovered_device import DiscoveredDevice
 from ..iot.discovery import async_discover_devices
 from ..iot.specs.keys import CONNECTION_MODE_LOCAL
-from ..profiles import ProductCandidate, misfit
+from ..iot.specs.protocols import PROTOCOL_NEO
+from ..profiles import ProductCandidate, ProductLine, misfit
 from .binding import BindingSteps
 from .const import (
     ABORT_NO_DEVICES,
@@ -50,9 +51,29 @@ from .const import (
     STEP_DEVICE_SETUP,
     STEP_POP_INPUT,
 )
+from .profile_choice import markdown_literal
 from .schemas import NAV_ACTION_FIELD, POP_INPUT_SCHEMA
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _edition_for(
+    line: ProductLine, device: DiscoveredDevice
+) -> ProductCandidate | None:
+    """Return the edition of the picked product for the device's SDK, or None.
+
+    The SDK is told by the mDNS service the device was found under.
+    """
+    return line.for_sdk(device.protocol.key)
+
+
+def _fits(line: ProductLine, device: DiscoveredDevice) -> bool:
+    """Say whether the device advertised itself as the picked product.
+
+    Judged against the edition for the device's SDK.
+    """
+    edition = _edition_for(line, device)
+    return edition is not None and _advertised_as(edition, device)
 
 
 def _advertised_as(product: ProductCandidate, device: DiscoveredDevice) -> bool:
@@ -61,10 +82,10 @@ def _advertised_as(product: ProductCandidate, device: DiscoveredDevice) -> bool:
 
 
 def _advertised_nothing(device: DiscoveredDevice) -> bool:
-    """Say whether the device's record carries no model: older firmware.
+    """Say whether the device's record carries no model.
 
-    Such a device cannot be told from the record; it is listed as Other
-    device, and what it is made of is settled entity by entity once connected.
+    Older RainMaker firmware, and RainMaker Neo until it advertises one. Such
+    a device is listed as Other device and settled once connected.
     """
     return device.model is None
 
@@ -98,19 +119,28 @@ class LocalDiscoverySteps(BindingSteps):
             return self.async_abort(reason=ABORT_NO_NEW_DEVICES)
 
         # Picked on the product step, which comes before any device is reached.
-        chosen = self._chosen
-        assert chosen is not None
-        # The devices that advertised themselves as the product first, then
-        # those that advertised nothing; a device that advertised itself as
-        # something else is not listed.
+        line = self._line
+        assert line is not None
+        # No device is picked yet, so no SDK is known: a way back from a
+        # later step must not leave the last device's behind.
+        self._sdk = None
+        self._settle_edition()
+        # Devices of both SDKs are looked for; one is listed when the product
+        # has an edition for its SDK. Those that advertised the product come
+        # first, then those that advertised nothing; any other is not listed.
+        served = [
+            device for device in new_devices if _edition_for(line, device) is not None
+        ]
         self._available_devices = [
-            device for device in new_devices if _advertised_as(chosen, device)
-        ] + [device for device in new_devices if _advertised_nothing(device)]
+            device for device in served if _fits(line, device)
+        ] + [device for device in served if _advertised_nothing(device)]
         if not self._available_devices:
             return self.async_abort(
                 reason=ABORT_NO_FITTING_DEVICES,
                 description_placeholders={
-                    PLACEHOLDER_PRODUCT: self._product_title(chosen),
+                    PLACEHOLDER_PRODUCT: markdown_literal(
+                        self._product_title(line.head)
+                    ),
                     PLACEHOLDER_FOUND: str(len(new_devices)),
                 },
             )
@@ -128,7 +158,9 @@ class LocalDiscoverySteps(BindingSteps):
         """
         try:
             device.security_version = await asyncio.wait_for(
-                self._security_manager.ask_device_security(device.ip, device.port),
+                self._security_manager.ask_device_security(
+                    device.ip, device.port, device.protocol
+                ),
                 timeout=SECURITY_DETECT_TIMEOUT,
             )
         except (TimeoutError, OSError):
@@ -191,8 +223,12 @@ class LocalDiscoverySteps(BindingSteps):
                     description_placeholders=self._device_placeholders(device),
                 )
 
-            # sec0 alone needs no PoP. sec1 (AES-CTR) and sec2 (SRP6a) do.
-            if device.security_version == 0:
+            # sec0 needs no PoP, nor does sec1 firmware built without one
+            # (`no_pop`).
+            if device.security_version == 0 or (
+                device.security_version == 1
+                and not self._security_manager.pop_required(device.ip, device.port)
+            ):
                 return await self._create_entry_from_device()
 
             return await self.async_step_pop_input()
@@ -203,7 +239,8 @@ class LocalDiscoverySteps(BindingSteps):
         self, errors: dict[str, str]
     ) -> ConfigFlowResult:
         """Show the list of devices found, and the way back to the products."""
-        chosen = self._chosen
+        # The product as the list named it, whichever edition a device gets.
+        chosen = self._line.head if self._line else None
         silent = sum(1 for d in self._available_devices if _advertised_nothing(d))
         matched = await self._async_message(
             MESSAGE_DEVICES_MATCHED,
@@ -255,13 +292,17 @@ class LocalDiscoverySteps(BindingSteps):
         nothing is ``Other device-1``: what it is is not known until it is
         read, and the node id would say nothing to the user either. Each kind
         is numbered on its own, in the order the list shows.
+
+        Nor the SDK: the flow remembers it (``device.protocol``) to bind the
+        device picked to the edition for it.
         """
         silent = _advertised_nothing(device)
         kin = [d for d in self._available_devices if _advertised_nothing(d) is silent]
         position = kin.index(device) + 1
         if silent:
             return f"{OTHER_DEVICE_LABEL}-{position}"
-        chosen = self._chosen
+        # Named as the product list named it, whichever edition this is.
+        chosen = self._line.head if self._line else self._chosen
         name = (
             "-".join(part for part in (chosen.label, device.model) if part)
             if chosen
@@ -315,7 +356,7 @@ class LocalDiscoverySteps(BindingSteps):
         # Anything the handshake can fail with is "could not connect" here.
         try:
             pop_valid = await self._security_manager.test_pop_connection(
-                device.ip, pop_value, device.port
+                device.ip, pop_value, device.port, device.protocol
             )
         except (OSError, RuntimeError, ValueError, DecodeError, InvalidTag) as err:
             _LOGGER.error(
@@ -341,6 +382,10 @@ class LocalDiscoverySteps(BindingSteps):
         # A device that advertised nothing has its model held against no
         # product, now or on a rebind: its firmware reports its project name.
         self._identity_advertised = not _advertised_nothing(device)
+        # The device picked says which SDK it is built on, and with that
+        # which edition of the product it is held against and bound to.
+        self._sdk = device.protocol.key
+        self._settle_edition()
         config_data: ESPConfigEntryData = {
             "host": device.ip,
             "port": device.port,
@@ -352,6 +397,11 @@ class LocalDiscoverySteps(BindingSteps):
 
         if device.pop:
             config_data["custom_pop"] = device.pop
+
+        # Written for Neo alone: a classic entry stays what it has always
+        # been, and one without the key is read as classic.
+        if device.protocol is PROTOCOL_NEO:
+            config_data["protocol"] = "neo"
 
         # The name advertised over mDNS, if any, for when the node gives none;
         # the title is settled when the entry is created, after the node is read.

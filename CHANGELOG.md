@@ -7,10 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.0.3] - 2026-12-09
 
+### Added
+
+- Local control of ESP RainMaker Neo devices, found through the
+  `_esp_rmaker_ctrl._tcp` mDNS service and set up like classic RainMaker
+  devices.
+- Built-in profiles for RainMaker Neo beside the classic ones; a device is
+  bound to the profile for its SDK automatically.
+- Vendor profiles can be filed per SDK under `classic/` and `neo/`.
+- The `indexed` property and the `int64` data type in profiles, and a Network
+  Reset button, for RainMaker Neo devices.
+- The unit a RainMaker Neo device reports for a parameter is checked against
+  the unit its entity shows; where they differ the entity is not created and
+  the difference is logged.
+- Devices running Security1 without a PoP are added without the PoP step.
+
 ### Changed
 
 - Home Assistant 2026.11 compatibility: climate and water heater temperatures
   and the device lookup no longer use deprecated APIs.
+- Built-in Espressif profiles moved to `device_profiles/espressif/classic/`;
+  product IDs and content are unchanged.
 
 ### Fixed
 
