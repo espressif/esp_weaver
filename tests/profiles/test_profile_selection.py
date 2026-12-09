@@ -1778,7 +1778,7 @@ class TestProfileUpdateFlow:
         async_sync_binding_issues(hass, await async_get_catalog(hass))
         flow = await self._flow(hass, "acme/plug", current.hash)
 
-        result = await flow.async_step_init({})
+        result = await flow.async_step_confirm({})
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
         for entry in (first, second):
@@ -1787,6 +1787,20 @@ class TestProfileUpdateFlow:
             assert binding.hash == current.hash
         async_sync_binding_issues(hass, await async_get_catalog(hass))
         assert _issue_ids(hass) == []
+
+    async def test_init_with_issue_data_shows_the_form_instead_of_applying(
+        self, hass: HomeAssistant, own_config_dir: Path
+    ) -> None:
+        """Home Assistant starts the flow with ``{"issue_id": ...}``: not a confirmation."""
+        first, _second, current = await self._outdated(hass, own_config_dir)
+        before = ProfileBinding.from_entry(first)
+        flow = await self._flow(hass, "acme/plug", current.hash)
+
+        result = await flow.async_step_init({"issue_id": "profile_update_acme/plug"})
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "confirm"
+        assert ProfileBinding.from_entry(first) == before
 
     async def test_confirming_leaves_devices_bound_from_another_source_alone(
         self, hass: HomeAssistant, own_config_dir: Path
@@ -1797,7 +1811,7 @@ class TestProfileUpdateFlow:
         other = _entry(hass, "n3", other_binding)
         flow = await self._flow(hass, "acme/plug", current.hash)
 
-        result = await flow.async_step_init({})
+        result = await flow.async_step_confirm({})
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert ProfileBinding.from_entry(other) == other_binding

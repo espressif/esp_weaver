@@ -6,7 +6,8 @@
 
 import json
 import logging
-from typing import Any
+import re
+from typing import Any, Final
 
 from ..specs.device_specs import CONFIG_PROPERTY_NAMES
 from ..specs.keys import (
@@ -15,6 +16,7 @@ from ..specs.keys import (
     KEY_MODEL,
     KEY_NAME,
     KEY_PARAMS,
+    KEY_POP,
     KEY_VALUE,
 )
 
@@ -24,15 +26,44 @@ _LOGGER = logging.getLogger(__name__)
 # particular hardware.
 MODEL_GENERIC_REPORTED = "*"
 
+# What a PoP is replaced with where what a device sent is logged.
+REDACTED: Final = "**REDACTED**"
+# A string under a key that names a PoP, in JSON text that need not parse.
+_POP_IN_TEXT: Final = re.compile(
+    rf'("[^"]*{KEY_POP}[^"]*"\s*:\s*)"(?:[^"\\]|\\.)*"', re.IGNORECASE
+)
 
-def decode_property_value(prop_value: object) -> dict | None:
-    """Return one property's value as a mapping (from bytes, str or dict), or None.
 
-    Anything else, None included, is not a value and gives None.
+def _pop_blanked(text: str) -> str:
+    """Return JSON text with the string under every ``pop`` key blanked."""
+    return _POP_IN_TEXT.sub(rf'\1"{REDACTED}"', text)
+
+
+def without_pop(value: Any) -> Any:
+    """Return what a device sent as it may be logged: with its PoP blanked.
+
+    The Local Control service reports the PoP as a parameter, and a log is
+    passed on where a PoP must not be. Keys match as substrings, as they do
+    in the diagnostics; a value that is still JSON text is searched as text.
     """
-    if isinstance(prop_value, dict):
-        return prop_value
+    if isinstance(value, dict):
+        return {
+            key: REDACTED
+            if isinstance(key, str) and KEY_POP in key.lower()
+            else without_pop(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [without_pop(item) for item in value]
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", errors="replace")
+    if isinstance(value, str):
+        return _pop_blanked(value)
+    return value
 
+
+def _json_text(prop_value: object) -> str | None:
+    """Return the JSON object text a property's value holds, or None if it is not one."""
     if isinstance(prop_value, bytes):
         # ESP devices send UTF-8 encoded JSON
         try:
@@ -46,7 +77,19 @@ def decode_property_value(prop_value: object) -> dict | None:
         return None
 
     text = text.strip()
-    if not text.startswith("{"):
+    return text if text.startswith("{") else None
+
+
+def decode_property_value(prop_value: object) -> dict | None:
+    """Return one property's value as a mapping (from bytes, str or dict), or None.
+
+    Anything else, None included, is not a value and gives None.
+    """
+    if isinstance(prop_value, dict):
+        return prop_value
+
+    text = _json_text(prop_value)
+    if text is None:
         return None
 
     try:
@@ -58,6 +101,29 @@ def decode_property_value(prop_value: object) -> dict | None:
         _LOGGER.debug("JSON parsed to non-dict type: %s", type(result).__name__)
         return None
     return result
+
+
+def params_fault(properties: list[dict[str, Any]] | None) -> str | None:
+    """Say what is wrong with params that are not valid JSON, or None if nothing is.
+
+    Firmware writes strings unescaped, so one double quote spoils the whole
+    document.
+    """
+    for prop in properties or []:
+        prop_name = prop.get(KEY_NAME, "")
+        if prop_name and prop_name != KEY_PARAMS:
+            continue
+        text = _json_text(prop.get(KEY_VALUE))
+        if text is None:
+            continue
+        # The excerpt goes into a log, and the PoP may sit beside the fault.
+        text = _pop_blanked(text)
+        try:
+            json.loads(text)
+        except json.JSONDecodeError as err:
+            excerpt = text[max(err.pos - 40, 0) : err.pos + 20]
+            return f"{err.msg} near {excerpt!r}"
+    return None
 
 
 def get_raw_params(properties: list[dict[str, Any]] | None) -> dict[str, Any] | None:

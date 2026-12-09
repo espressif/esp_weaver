@@ -6,6 +6,7 @@
 
 import asyncio
 import inspect
+import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -164,6 +165,27 @@ class TestESPWeaverApiPublishing:
         dispatcher.assert_called_once_with(
             TEST_NODE_ID, {"Light": {"Power": True, "Brightness": 100}}
         )
+
+    async def test_the_pop_is_kept_out_of_the_debug_log(
+        self,
+        published: tuple[ESPWeaverApi, MagicMock],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """The properties are logged without the PoP, and published with it."""
+        api, dispatcher = published
+        params = {"Light": {"Power": True}, "Local Control": {"POP": "abcd1234"}}
+        caplog.set_level(
+            logging.DEBUG, logger="custom_components.esp_weaver.iot.client.device_api"
+        )
+
+        await api.publish_properties(
+            TEST_NODE_ID, [{"name": "params", "value": params}]
+        )
+
+        assert "Raw properties" in caplog.text
+        assert "'Power': True" in caplog.text
+        assert "abcd1234" not in caplog.text
+        dispatcher.assert_called_once_with(TEST_NODE_ID, params)
 
     async def test_properties_without_params_publish_nothing(
         self, published: tuple[ESPWeaverApi, MagicMock]

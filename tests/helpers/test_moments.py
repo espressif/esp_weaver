@@ -89,7 +89,28 @@ class TestParseDatetime:
 
         assert parsed == datetime(2026, 3, 4, 7, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
 
-    @pytest.mark.parametrize("raw", [True, "later", 1e300])
+    async def test_an_unset_clock_in_house_time_is_unknown(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Year one, east of Greenwich, is before the first instant UTC can name."""
+        await hass.config.async_set_time_zone("Asia/Shanghai")
+        caplog.set_level(logging.WARNING)
+
+        assert parse_datetime("0001-01-01T00:00:00") is None
+
+        assert "not a usable datetime" in caplog.text
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            True,
+            "later",
+            1e300,
+            # An unset clock: a date, but one with no UTC form to store.
+            "0001-01-01T00:00:00+08:00",
+            "9999-12-31T23:59:59-08:00",
+        ],
+    )
     def test_anything_else_is_unknown_and_said(
         self, raw: object, caplog: pytest.LogCaptureFixture
     ) -> None:

@@ -15,6 +15,12 @@
 # release for Python 3.13. CI also runs the suite against the oldest release
 # the integration supports (hacs.json), installing the plugin version for it
 # in place of this one; see the "minimum" job in the CI files.
+#
+# From Home Assistant 2026.11 the same fixtures ship as ``pytest-homeassistant``
+# (version equals the HA release, e.g. 2026.11.2). ``tests/conftest.py`` maps
+# that package onto the old import name, so the suite runs against either.
+# To run on 2026.11 locally (Python 3.14):
+#   pip install pytest-homeassistant==2026.11.2
 pytest-homeassistant-custom-component==0.13.316
 
 # ============================================================

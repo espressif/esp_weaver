@@ -59,8 +59,12 @@ class ProfileUpdateFlow(RepairsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> data_entry_flow.FlowResult:
-        """Show what changes, or apply it."""
-        return await self.async_step_confirm(user_input)
+        """Show what changes.
+
+        Home Assistant passes ``{"issue_id": ...}`` to this step, which is not
+        a confirmation.
+        """
+        return await self.async_step_confirm()
 
     async def async_step_confirm(
         self, user_input: dict[str, Any] | None = None

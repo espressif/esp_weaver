@@ -25,7 +25,7 @@ from ..managers.property_manager import (
     PropertyManager,
     WriteOutcome,
 )
-from ..parsers.property_parser import get_raw_params
+from ..parsers.property_parser import get_raw_params, without_pop
 from ..specs.device_specs import DEFAULT_PORT
 from ..specs.keys import CONNECTION_MODE_CLOUD, CONNECTION_MODE_LOCAL, KEY_PROPERTIES
 
@@ -190,7 +190,8 @@ class ESPWeaverApi:  # pylint: disable=too-many-public-methods
         self, node_id: str, properties: list[dict[str, Any]]
     ) -> None:
         """Publish the params a node's raw properties carry, if they carry any."""
-        _LOGGER.debug("Raw properties for %s: %s", node_id, properties)
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug("Raw properties for %s: %s", node_id, without_pop(properties))
         if params := get_raw_params(properties):
             await self.publish_params(node_id, params)
 

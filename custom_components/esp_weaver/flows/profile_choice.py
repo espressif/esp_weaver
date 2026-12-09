@@ -6,6 +6,7 @@
 
 from abc import abstractmethod
 from collections import Counter
+from collections.abc import Iterable
 import logging
 from typing import Any
 
@@ -58,7 +59,43 @@ from .const import (
 )
 from .schemas import NAV_ACTION_FIELD
 
+# What Markdown reads as markup inside a run of text; see markdown_literal.
+_MARKDOWN_MARKS = str.maketrans({c: f"\\{c}" for c in "\\*_`[]<>~|"})
+
+
+def markdown_literal(text: str) -> str:
+    """Return ``text`` so that Markdown shows it as written.
+
+    Step descriptions are rendered as Markdown, where a ``*`` in a model or
+    title would be read as emphasis and a ``|`` in a table row as the end of
+    its cell. Not for a step's title, which is shown as written.
+    """
+    return text.translate(_MARKDOWN_MARKS)
+
+
 _LOGGER = logging.getLogger(__name__)
+
+
+def _options_shown_as_labels(labels: list[str]) -> list[selector.SelectOptionDict]:
+    """Return a dropdown whose options post back the text they show.
+
+    A filterable list (``custom_value``) shows a picked option's value, not
+    its label, so the label is the value too and the step maps it back.
+    """
+    return [selector.SelectOptionDict(label=label, value=label) for label in labels]
+
+
+def _vendor_labels(vendors: Iterable[str], names: dict[str, str]) -> dict[str, str]:
+    """Return the line of each vendor in the list, by vendor id.
+
+    Vendors that share a name are told apart by their ids.
+    """
+    labels = {vendor: names.get(vendor, vendor) for vendor in vendors}
+    repeated = {label for label, n in Counter(labels.values()).items() if n > 1}
+    return {
+        vendor: f"{label} ({vendor})" if label in repeated else label
+        for vendor, label in labels.items()
+    }
 
 
 def _profile_labels(
@@ -123,6 +160,10 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         self._report: dict[str, Any] | None = None
         # The vendor picked in the first step; the second lists its products.
         self._vendor: str | None = None
+        # What each form shows and posts back, mapped to what it stands for:
+        # the vendor id, the candidate key. See _options_shown_as_labels.
+        self._vendor_by_label: dict[str, str] = {}
+        self._profile_by_label: dict[str, str] = {}
 
     async def _async_message(self, key: str, **placeholders: str) -> str:
         """Return one server-rendered fragment from the common catalogue."""
@@ -219,12 +260,9 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
                 vendor_names[candidate.vendor] = name
 
         # Just the names: a list of brands, as on a shelf.
-        options = [
-            selector.SelectOptionDict(
-                label=vendor_names.get(vendor, vendor), value=vendor
-            )
-            for vendor in vendors
-        ]
+        labels = _vendor_labels(vendors, vendor_names)
+        self._vendor_by_label = {label: vendor for vendor, label in labels.items()}
+        options = _options_shown_as_labels(list(labels.values()))
         repository = await self._async_repository_notice()
         # This step has no fixed sentence before the notice. An imported-file
         # confirmation already ends with its own paragraph break.
@@ -258,9 +296,13 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         )
 
     async def _async_choose_vendor(self, vendor: str | None) -> str | None:
-        """Take the vendor the user picked; return the form error, if any."""
+        """Take the vendor the user picked; return the form error, if any.
+
+        The form posts the line shown; a vendor id is accepted as well.
+        """
         # Read when the vendor form was shown, which is the only way here.
         assert self._catalog is not None
+        vendor = self._vendor_by_label.get(vendor or "", vendor)
         if not vendor or vendor not in self._catalog.vendors():
             return ERROR_VENDOR_UNKNOWN
         self._vendor = vendor
@@ -292,10 +334,10 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
             await self._async_source_names(),
             self.hass.config.language,
         )
-        options = [
-            selector.SelectOptionDict(label=labels[candidate.key], value=candidate.key)
-            for candidate in candidates
-        ]
+        self._profile_by_label = {label: key for key, label in labels.items()}
+        options = _options_shown_as_labels(
+            [labels[candidate.key] for candidate in candidates]
+        )
         repository = await self._async_repository_notice()
 
         # The vendor list is always the step before, in both flows.
@@ -309,7 +351,7 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
                             mode=selector.SelectSelectorMode.DROPDOWN,
                             # custom_value makes the frontend render a
                             # filtering combo box; free text comes back as
-                            # an unknown key and gets profile_unknown.
+                            # an unknown label and gets profile_unknown.
                             custom_value=True,
                         )
                     ),
@@ -328,8 +370,13 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         )
 
     async def _async_choose_profile(self, candidate_key: str | None) -> str | None:
-        """Take the user's choice and fetch its content; return any form error."""
+        """Take the user's choice and fetch its content; return any form error.
+
+        The form posts the line the user picked; a candidate key is taken as
+        it is. Typed text that is neither is an unknown product.
+        """
         assert self._catalog is not None
+        candidate_key = self._profile_by_label.get(candidate_key or "", candidate_key)
         candidate = self._catalog.get(candidate_key or "")
         if candidate is None:
             return ERROR_PROFILE_UNKNOWN
@@ -379,20 +426,25 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         return misfit(self._chosen, reported_model(self._node_config))
 
     async def _async_show_device_mismatch(self, reason: str) -> ConfigFlowResult:
-        """Say that the device is not the chosen product's, and offer another."""
+        """Say that the device is not the chosen product's, and offer another.
+
+        The product and the model can be ``*``, so both are escaped for the
+        Markdown the form is rendered as.
+        """
         chosen = self._chosen
         return self.async_show_form(
             step_id=STEP_DEVICE_MISMATCH,
             data_schema=vol.Schema({}),
             description_placeholders={
-                PLACEHOLDER_PRODUCT: (
+                PLACEHOLDER_PRODUCT: markdown_literal(
                     self._product_title(chosen) if chosen else NOTHING
                 ),
                 PLACEHOLDER_REASON: await self._async_message(
                     f"{MESSAGE_MISMATCH_PREFIX}{reason}"
                 ),
-                PLACEHOLDER_REPORTED_MODEL: reported_model(self._node_config)
-                or NOTHING,
+                PLACEHOLDER_REPORTED_MODEL: markdown_literal(
+                    reported_model(self._node_config) or NOTHING
+                ),
             },
         )
 
