@@ -125,7 +125,7 @@ class ESPLocalCtrlClient:
             sel_transport="http", service_name=service_name
         )
         if not self.transport:
-            _LOGGER.error("Failed to create transport for %s", service_name)
+            _LOGGER.debug("Failed to create transport for %s", service_name)
             return False
 
         self.security_ctx = await local_ctrl.build_security(
@@ -142,7 +142,8 @@ class ESPLocalCtrlClient:
         if not await local_ctrl.establish_session(
             self.transport, self.security_ctx, self.protocol.session_endpoint
         ):
-            _LOGGER.error("Failed to establish session with device")
+            # The handshake has said why, and the caller says which device.
+            _LOGGER.debug("Failed to establish session with device")
             return False
 
         self._hand_over_transport(self.transport)

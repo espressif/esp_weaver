@@ -254,3 +254,69 @@ class TestDateTime:
         coordinator.api.set_params.assert_awaited_once_with(
             TEST_NODE_ID, {DEVICE: {self.PARAM: 1767225600}}
         )
+
+
+class TestValueFollowsTheDevice:
+    """The value shown is the latest one, not the first one that was read.
+
+    Home Assistant caches `native_value` once it has been read, and reads it
+    whenever it writes the state, so these read it before each change.
+    """
+
+    CASES = (
+        (ESPWeaverDate, "date", "string", "2026-08-27", "2026-12-24"),
+        (ESPWeaverTime, "time", "string", "06:30:00", "21:15:00"),
+        (ESPWeaverDateTime, "datetime", "int64", 1767225600, 1835438400),
+    )
+
+    @pytest.mark.parametrize(("cls", "platform", "data_type", "first", "second"), CASES)
+    def test_a_later_report_replaces_the_value(
+        self,
+        coordinator: MagicMock,
+        cls: type,
+        platform: str,
+        data_type: str,
+        first: Any,
+        second: Any,
+    ) -> None:
+        """What the device reports next is what the entity shows next."""
+        entity = cls(
+            coordinator,
+            _binding(platform, "Moment", data_type),
+            TEST_DEVICE_NAME,
+            report={"Moment": first},
+        )
+        shown = entity.native_value
+
+        assert entity._apply_report({"Moment": second}) is True
+
+        assert entity.native_value != shown
+        assert entity.native_value == entity._parse(second)
+
+    @pytest.mark.parametrize(("cls", "platform", "data_type", "first", "second"), CASES)
+    async def test_a_written_value_replaces_the_value(
+        self,
+        hass: HomeAssistant,
+        coordinator: MagicMock,
+        cls: type,
+        platform: str,
+        data_type: str,
+        first: Any,
+        second: Any,
+    ) -> None:
+        """A value set from Home Assistant is shown as soon as it is sent."""
+        entity = cls(
+            coordinator,
+            _binding(platform, "Moment", data_type),
+            TEST_DEVICE_NAME,
+            report={"Moment": first},
+        )
+        entity.hass = hass
+        entity.entity_id = f"{platform}.test"
+        shown = entity.native_value
+        wanted = entity._parse(second)
+
+        await entity.async_set_value(wanted)
+
+        assert entity.native_value != shown
+        assert entity.native_value == wanted

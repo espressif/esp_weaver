@@ -216,7 +216,7 @@ event）、多设备、其它——同类产品挨在一起。品类不用在文
 选定产品后进入连接方式（本地 / 云端）、发现设备、输入 PoP。
 
 **本地发现只列出该产品的设备。** 固件在 mDNS TXT 记录里广播自己的型号（`model`，即
-`esp_rmaker_node_add_model` 设的值；没设就不带这个字段），集成在握手之前就能读到，据此把
+`esp_rmaker_node_add_model` 设的值；没设时广播的是工程名），集成在握手之前就能读到，据此把
 网络上所有设备筛成所选产品的设备，不必用户自己判断哪台是。（记录里还有 `type`，即
 `esp_rmaker_node_init` 传入的节点类型，目前不使用。）判定看两项，连接前后各判一次：
 
@@ -232,10 +232,10 @@ event）、多设备、其它——同类产品挨在一起。品类不用在文
   产品，只列出该 SDK 的设备。
 - **型号**：设备上报的型号必须与产品写的逐字节相同。产品写 `A1` 就只配这个型号，
   这正是同一厂商两款灯（`A1`、`A2`）的区别所在。`"*"` 也是一个普通型号：乐鑫的参考
-  profile 写它，对应固件上报 `*` 的设备。
+  profile 写它，对应固件上报 `*` 的设备。没设型号的固件上报的是工程名，不会列在它们下面。
 
 设备类型不参与这两项判定。它在连接并读到设备配置之后逐个实体处理：产品声明了而设备没有的
-设备类型不会建出任何实体；设备上报了而产品没声明的设备类型，在报告里列为未声明。
+设备类型不会建出任何实体；设备上报了而产品没声明的设备类型，在日志里列为未声明。
 
 列表里每行是产品名加型号加编号——`Light-A1-1`、`Light-A1-2`；不显示 node id、IP、
 安全等级和 SDK，用户对不上任何实物。每行对应哪种 SDK 由集成自己记住。
@@ -302,7 +302,7 @@ scp plug.yaml root@homeassistant:/config/esp_weaver/acme/
 
 文件变化后，集成在下列时机重新读取目录并比对：启动、添加设备、打开配置对话框、执行
 `esp_weaver.reload`。发现某个产品的内容与绑定它的设备不一致时，**设置** → **系统** →
-**修复**出现一条「`<label>` 有更新的 profile」，列出绑定该产品的全部设备。点开后显示每台
+**修复**出现一条「`<label>` 有可用的产品更新」，列出绑定该产品的全部设备。点开后显示每台
 设备现在有几个实体、更新后有几个；确认则这些设备一起换到新内容并重载。不确认则一切照旧。
 
 `esp_weaver.reload` 因此不再直接改变实体，它的作用是：重新读取目录、刷新仓库副本与上述
@@ -474,11 +474,11 @@ devices:
 1. **设备绑定的是哪个产品。** 诊断信息 `profile_files.binding.id`，或设备**配置**对话框
    顶部的「当前绑定」。绑定的不是目标产品时，在对话框中更换。
 2. **绑定的是不是最新内容。** 文件改过之后设备不会自动跟随，见
-   [修改后如何生效](#修改后如何生效)。**修复**中有「有更新的 profile」时确认它。
+   [修改后如何生效](#修改后如何生效)。**修复**中有「有可用的产品更新」时确认它。
 3. **文件是否在列表里。** 添加设备或打开配置对话框时找不到它，则文件未被读取：确认位于
    `<配置目录>/esp_weaver/` 下、扩展名为 `.yaml`/`.yml`、文件名不以 `.` 开头；再查看
    **设置** → **系统** → **修复**，校验失败的文件会在此报告错误信息。
-4. **设备类型是否匹配。** 选定产品后的汇总步骤会列出「该产品未声明的设备类型」；诊断信
+4. **设备类型是否匹配。** 选定产品时写入的日志会列出该产品未声明的设备类型；诊断信
    息 `profiles.skipped.device_types` 亦然。对照固件代码核对 `type`。
 5. **顶级字段是否正确。** 设备类型须置于 `devices:` 之下，服务类型须置于 `services:` 之
    下，两者不可互换。
@@ -489,8 +489,8 @@ devices:
 
 ### 部分实体未创建
 
-最常见的原因是参数名不匹配。选定产品后的汇总步骤会列出缺少参数的实体；日志中检索
-`is not created` 也能看到：
+最常见的原因是参数名不匹配。打开调试日志后，选定产品时写入的日志会列出缺少参数的
+实体，检索 `is not created` 即可看到：
 
 ```text
 Node 6055F9F91114: 'Ceiling Light' of esp.device.lightbulb needs 'Power222',
@@ -537,9 +537,8 @@ so 'Light' contributes no entities. Did you mean 'esp.device.lightbulb'?
 数据通常也会恢复关联。
 
 **修改 `name` 后界面无变化。** 有两种可能。一是该 `key` 存在内置翻译，此时显示名称取自
-翻译，`name` 仅作为无翻译时的回退值；内置 profile 使用的 key 中，`light`、
-`binary_sensor` 以及各类传感器和阈值 key 均有翻译，`lightbulb`、`fan`、`switch` 等没
-有，可在 `custom_components/esp_weaver/translations/<语言>.json` 中检索
+翻译，`name` 仅作为无翻译时的回退值；内置 profile 使用的 key 均有翻译，自定义的
+key 则没有，可在 `custom_components/esp_weaver/translations/<语言>.json` 中检索
 `entity.<平台>.<key>.name` 确认。二是实际需要修改的是设备名称，设备名称在 **设置** →
 **设备与服务** → 进入设备页面 → 右上角设置中修改，此处不受 profile 修改影响。`name` 的
 另一个作用是决定新建实体的实体 ID，但仅在实体**首次**创建时生效。
@@ -594,11 +593,11 @@ id、语言代码、型号等规则以该文为准，此处不重复。本节往
 | `alert` | 否 | `attribute` 进入 `levels` 中某一级别时触发 `esp_weaver_alert` 事件，离开时再触发一次，见[告警事件](#告警事件)。`attribute` 须为该实体 `attributes` 或 `extra_attributes` 中已声明的属性名，否则整份文件校验失败 |
 | `threshold` | 否 | 仅用于 `number`：`{ of, end }` 指定同一 device 块中的某个传感器，以及本数值实体设定的是其范围的哪一端（`min` 或 `max`）。传感器读数越过该数值时触发 `esp_weaver_alert` 事件，回到范围内时再触发一次 |
 
-`platform` 的可用取值共 25 个：`alarm_control_panel`、`binary_sensor`、`button`、
+`platform` 可取 25 个平台名之一：`alarm_control_panel`、`binary_sensor`、`button`、
 `climate`、`cover`、`date`、`datetime`、`event`、`fan`、`humidifier`、`lawn_mower`、
 `light`、`lock`、`media_player`、`number`、`remote`、`select`、`sensor`、
-`siren`、`switch`、`text`、`time`、`vacuum`、`valve`、`water_heater`，以及
-表示不生成实体的 `none`。其余取值可通过校验，但在解析阶段被静默跳过，见
+`siren`、`switch`、`text`、`time`、`vacuum`、`valve`、`water_heater`；或取
+`none`，表示不生成实体。其余取值可通过校验，但在解析阶段被静默跳过，见
 [部分实体未创建](#部分实体未创建)。
 
 ### 告警事件
@@ -664,5 +663,4 @@ automation:
 | `state_when` | 否 | 按伴随参数的取值改写传感器读数 |
 | `type` / `ui_type` | 否 | RainMaker 的类型标注。不写则取设备上报值；写了必须与设备相同 |
 
-profile 写了、且与设备上报不同的字段导致该实体不创建；日志记录字段名和两侧的值，添加设
-备时的摘要中列出该实体。
+profile 写了、且与设备上报不同的字段导致该实体不创建；日志记录实体、字段名和两侧的值。

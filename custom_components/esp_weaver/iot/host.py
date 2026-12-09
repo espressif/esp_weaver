@@ -72,6 +72,14 @@ class IotHost(Protocol):
         ``keep`` and the result are ``(platform, key)`` pairs.
         """
 
+    def connection_made(self, node_id: str) -> None:
+        """Say that a session to a node has just been opened.
+
+        Whoever opened it: a reconnection, a write that found the session
+        gone, or the node announcing itself. Called before the node's state
+        is read back over the new session.
+        """
+
     def connection_lost(self, node_id: str) -> None:
         """Say that a node's local-control connection has just gone."""
 

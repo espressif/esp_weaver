@@ -43,6 +43,7 @@ class FakeHost:
         # node_id -> the (platform, key) pairs registered for it
         self.entities: dict[str, set[tuple[str, str]]] = {}
         self.pruned: list[tuple[str, str]] = []
+        self.made: list[str] = []
         self.lost: list[str] = []
         self.addresses: list[tuple[str, str, int]] = []
         self.discovered: list[tuple[ResolvedBinding, dict[str, Any]]] = []
@@ -70,6 +71,10 @@ class FakeHost:
         registered.difference_update(removed)
         self.pruned.extend(removed)
         return removed
+
+    def connection_made(self, node_id: str) -> None:
+        """Record the node a session was opened to."""
+        self.made.append(node_id)
 
     def connection_lost(self, node_id: str) -> None:
         """Record the node whose connection went."""

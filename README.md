@@ -27,7 +27,7 @@ ESP-Weaver is a Home Assistant integration for controlling and managing IoT devi
 - **Auto Discovery**: Automatic device detection via mDNS/Zeroconf protocol
 - **State Polling**: Device state is read over HTTP every 60 seconds, and at once when a write goes wrong; the firmware does not push updates to Home Assistant
 - **Security Modes**: Supports ESP Local Control Sec0 (unencrypted), Sec1 (PoP + AES-CTR), and Sec2 (SRP6a + AES-GCM)
-- **Auto Reconnection**: Device online status detection with automatic connection recovery
+- **Auto Reconnection**: A lost connection is reopened automatically, at once when the device announces itself on the network again; entities stay available through a short interruption, and an action taken meanwhile is still delivered
 - **RainMaker Neo**: Devices running ESP RainMaker Neo firmware with local control are found and set up the same way; the integration tells the two apart by the mDNS service the device advertises
 
 ### Common
@@ -215,6 +215,20 @@ The repository provides the following ready-to-use example projects:
 
 Other RainMaker examples and firmware work the same way, as long as local control is enabled; the standard device types are covered by the built-in profiles.
 
+#### Setting the Model
+
+The built-in profiles are for devices whose model is `*`. The examples set no model, and what that means depends on the firmware:
+
+- **Firmware with the `model` mDNS TXT record** advertises its project name (`led_light`) as the model, and is not listed under a built-in product. Add one line to the example's `app_main()`, after `esp_rmaker_node_init()` and before `esp_rmaker_start()`:
+
+  ```c
+  esp_rmaker_node_add_model(node, "*");
+  ```
+
+- **Firmware without the `model` TXT record** advertises no model and needs no change; it is listed as `Other device-<n>`.
+
+A product of your own sets its own model and comes with its own profile; see [Developing a product profile](docs/developing_a_product_profile.md).
+
 #### Building and Flashing
 
 These are ordinary ESP RainMaker examples: build and flash them with ESP-IDF as described in the [esp-rainmaker](https://github.com/espressif/esp-rainmaker) repository. Their `sdkconfig.defaults` already enable local control.
@@ -238,7 +252,7 @@ These are ordinary ESP RainMaker examples: build and flash them with ESP-IDF as 
    on; the integration knows from the mDNS service the device advertises, and
    checks the device against the product's profile for that SDK.
    What the device is made of is settled entity by entity once connected
-3. If the device has security mode enabled (Sec1 or Sec2), enter Proof of Possession (PoP) credentials
+3. If the device asks for a Proof of Possession (PoP) - Sec1 with a PoP, or Sec2 - enter it. The ESP RainMaker Apps show it on the node details page. The step is skipped for a device that needs none
 
 ### What the final steps report
 
@@ -301,8 +315,8 @@ because neither has an entity mapping; a real product using the former needs
 its own profile. Each shipped file declares exactly one type, so a node of
 several types - the esp-rainmaker `multi_device` example, say - needs a
 profile that declares those types together; none is shipped, and writing one
-is copying the blocks (below). The full list is in the guide under
-[Reusing an existing definition](docs/device_profiles_in_detail.md#reusing-an-existing-definition).
+is copying the blocks (below). How to copy them, by device type, is in the
+[developing guide](docs/developing_a_product_profile.md#writing-a-profile).
 
 The exceptions are `date`, `time` and `datetime`: these are not device types but
 entities determined by the parameter structure, so the firmware developer's
@@ -377,8 +391,18 @@ and a complete field reference.
   have to be spelled as the firmware reports them. Nothing is guessed and
   nothing falls back to another file.
 - **Only the parameters the firmware reports exist.** An entity whose
-  parameter the device did not report is not created; the summary step lists
-  them before the device is added.
+  parameter the device did not report is not created; with debug logging on,
+  the log names them when the device is added.
+- **State is polled, not pushed.** Neither local control protocol notifies
+  Home Assistant of a change. An action from Home Assistant is sent at once;
+  a change made in the ESP RainMaker Apps or on the device itself is seen at the
+  next poll, up to about a minute later. Allow for that delay in automations
+  that react to the device's state.
+- **One local control session per device.** The device keeps a single
+  session. When one of the ESP RainMaker Apps controls the device over the
+  local network, it takes the session from Home Assistant, which opens it again on
+  its next action or poll. Entities stay available meanwhile and the action
+  is still delivered, a second or two later than usual.
 - **Cloud control is not available in this release.** The RainMaker code stays
   in the repository but is not offered in the UI, so a device is controlled
   over the local network only and needs firmware with local control.
@@ -401,20 +425,35 @@ boots and open **Add integration** again.
 network already has an entry. To move a device to another product, open its
 **Configure** dialog instead of adding it again.
 
+**Devices found but not yet added … None match the product.** The device advertises another
+model than the chosen product names. Firmware with the `model` TXT record
+that sets no model advertises its project name; see
+[Setting the Model](#setting-the-model).
+
 **Invalid PoP code / PoP code is required.** The device runs Sec1 or Sec2
-and the proof of possession does not match what the firmware was built with.
-The PoP is the one the firmware set, not a Wi-Fi password.
+and the proof of possession entered is not the device's. The PoP is the one
+the ESP RainMaker Apps show on the node details page, not a Wi-Fi password.
 
 **The device did not say what security it runs** or **did not report what it
 is made of.** The device was found but did not answer in time. Nothing was
 added; give it a few seconds and add it again.
 
 **The device is unavailable after it was working.** The integration polls
-every 60 seconds and reconnects with growing delays (1 s to 30 s) once a
-request fails; a device that came back is picked up on the next attempt. If
-its IP address changed, the new address is taken from mDNS. A device that
+every 60 seconds, so a device that lost power or Wi-Fi is noticed at the next
+poll or action, within about a minute. Its entities stay available for 5
+more seconds, which is enough for a session that only has to be reopened,
+and become unavailable if the device is still not reached. The integration
+then keeps reconnecting: at once, then at intervals of 1, 2, 4, 8, 16 and 30
+seconds, and the whole sequence again with every poll. A device that joins the network again announces
+itself over mDNS and is reconnected at once, usually within a few seconds;
+if its IP address changed, the new address is taken from mDNS. A device that
 stays unavailable is usually offline or has rebooted into a state where local
 control is not running.
+
+**An action takes a second or two, or the state flickers once.** The
+session had been taken over, usually by one of the ESP RainMaker Apps on the same
+network, and was reopened before the action was sent. See
+[Known Limitations](#known-limitations).
 
 **Failed to set up, or the device has no entities.** The profile the device
 is bound to could not be read, or none of its parameters match what the
@@ -424,8 +463,10 @@ profile guide covers it in
 
 **A write is refused or fails.** The error message says whether the device
 refused the value (the parameter is read-only in the firmware, or the value
-is out of range) or could not be reached; the latter clears when the device
-is reachable again.
+is out of range) or could not be reached. Either way the device's actual
+state is read back at once. A device that could not be reached is
+reconnected as described above, and becomes unavailable if it is still not
+reached 5 seconds after the connection was lost.
 
 **Verbose logging.** **Settings** → **Tools** → **Actions** →
 `logger.set_level` with `custom_components.esp_weaver: debug` takes effect

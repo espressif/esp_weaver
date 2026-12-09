@@ -98,7 +98,8 @@ async def get_transport(sel_transport: str, service_name: str):
             _LOGGER.warning("Unsupported transport type: %s", sel_transport)
         return tp
     except RuntimeError as e:
-        _LOGGER.error("Failed to create %s transport: %s", sel_transport, e)
+        # An unreachable device is ordinary, and the caller says so.
+        _LOGGER.debug("Failed to create %s transport: %s", sel_transport, e)
         return None
 
 
@@ -166,7 +167,10 @@ async def establish_session(
                 return False
         return True
     except RuntimeError as e:
-        _LOGGER.error("Security handshake failed: %s", e)
+        # A warning, not an error: the usual cause is one of the ESP RainMaker
+        # Apps having taken the session over, which the next attempt undoes. The
+        # reason is kept in view because a wrong PoP ends here as well.
+        _LOGGER.warning("Security handshake failed: %s", e)
         return False
 
 

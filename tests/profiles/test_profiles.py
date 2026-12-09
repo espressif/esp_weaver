@@ -7,6 +7,7 @@
 from collections import Counter
 import itertools
 from pathlib import Path
+import re
 import subprocess
 from typing import Any
 
@@ -283,9 +284,7 @@ class TestSchema:
         """The file has to name the model its devices report. Silence names none."""
         doc = _minimal_profile("esp.device.x")
         del doc["model"]
-        with pytest.raises(
-            ProfileError, match="required key not provided @ data\\['model'\\]"
-        ):
+        with pytest.raises(ProfileError, match="required key not provided .*'model'"):
             validate_profile(doc, "bad.yaml")
 
     def test_the_service_layer_names_no_product(self) -> None:
@@ -302,7 +301,7 @@ class TestSchema:
             doc = _minimal_profile("esp.device.x")
             del doc[key]
             with pytest.raises(
-                ProfileError, match=f"required key not provided @ data\\['{key}'\\]"
+                ProfileError, match=f"required key not provided .*'{key}'"
             ):
                 validate_profile(doc, "bad.yaml")
 
@@ -1028,7 +1027,7 @@ class TestLocalScan:
             ("invalid", "no_vendor.yaml"),
         ]
         assert all(
-            f"required key not provided @ data['{key}']" in problem.detail
+            re.search(f"required key not provided .*'{key}'", problem.detail)
             for key, problem in zip(
                 ("product", "vendor"),
                 sorted(problems, key=lambda p: p.filename),

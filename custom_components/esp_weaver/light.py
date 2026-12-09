@@ -72,12 +72,10 @@ class ESPWeaverLight(ESPWeaverPoweredEntity, LightEntity):
 
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Adopt a report, noting a colour mode this light does not offer."""
-        return self._apply_checked(
-            reported,
-            ATTR_COLOR_MODE,
-            self._attr_supported_color_modes or (),
-            "colour mode",
-        )
+        # Unknown is the firmware leaving the choice to Home Assistant (Light
+        # Mode 0 in the shipped profile), not a mode the light lacks.
+        known = {ColorMode.UNKNOWN, *(self._attr_supported_color_modes or ())}
+        return self._apply_checked(reported, ATTR_COLOR_MODE, known, "colour mode")
 
     @property
     def color_mode(self) -> ColorMode | None:

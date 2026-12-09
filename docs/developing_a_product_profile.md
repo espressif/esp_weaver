@@ -239,9 +239,11 @@ Placement makes the profile selectable; it does not apply it to a
 device. First verification should proceed in this order:
 
 1. **Add the device**: select the vendor, then the product, then the
-   device, and enter the PoP.
-2. **Review the summary shown when the flow completes.** It states how
-   many entities were created, which were not, and which device types
+   device, and enter the PoP shown on the node details page in the
+   ESP RainMaker Apps.
+2. **Read what the flow wrote to the log when it completed**, with debug
+   logging on. It states
+   how many entities were created, which were not, and which device types
    the profile does not declare; it is the primary basis for comparison.
 3. **Where an entity does not match, download diagnostics**: on the
    device page, select **Download diagnostics** and inspect
@@ -250,8 +252,8 @@ device. First verification should proceed in this order:
    code locates the disagreement.
 4. **An edit does not take effect by itself.** A device is always built
    from the profile content confirmed when it was added. Under
-   **Settings** → **System** → **Repairs**, confirm the "has a newer
-   profile" repair and the device is rebuilt from the new content; for a
+   **Settings** → **System** → **Repairs**, confirm the "Product
+   update available" repair and the device is rebuilt from the new content; for a
    single device, re-selecting the product in its **Configure** dialog
    has the same effect.
 5. Repeat step 2 until the entities created match the expectation.
@@ -265,7 +267,7 @@ what is wrong and where. The file must be UTF-8.
 | Symptom | Cause |
 |---------|-------|
 | An entity was not created, with no error reported | `param` or `type` does not match the value the firmware reports, including case. Compare `profiles.reported` in diagnostics |
-| The device does not appear in the product list | The firmware sets no `model`, or a different one than the profile declares, so the device is listed as Other device |
+| The device does not appear in the device list | The firmware advertises a different `model` than the profile declares - its project name, when it sets none - so the device is not listed. Firmware without the `model` TXT record is listed as Other device |
 | The file was changed and the device did not change | The update has not been confirmed under **Repairs**, or the product not re-selected in **Configure** |
 | Only the added entity was declared and the original entities are missing | A device is resolved against this one file only; what it does not declare is not supplied from elsewhere |
 | A rename changed the entity id and its history was lost | `key` was changed instead of the display name. Rename with `name`; `key` must not be changed |

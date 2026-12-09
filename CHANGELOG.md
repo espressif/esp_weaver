@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the unit its entity shows; where they differ the entity is not created and
   the difference is logged.
 - Devices running Security1 without a PoP are added without the PoP step.
+- An icon for the `esp_weaver.reload` action.
 
 ### Changed
 
@@ -28,9 +29,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the device lookup no longer use deprecated APIs.
 - Built-in Espressif profiles moved to `device_profiles/espressif/classic/`;
   product IDs and content are unchanged.
+- The PoP step points to the ESP RainMaker Apps, which show the PoP on the
+  node details page.
+- Entities stay available for 5 seconds after a connection is lost, so a
+  session that only has to be reopened no longer shows as unavailable. An
+  action taken meanwhile reopens the session and is still sent.
+- A device that cannot be reached at its address is no longer logged as two
+  errors on every attempt; the warning that the connection failed remains.
 
 ### Fixed
 
+- A device that came back online staying unavailable for up to a minute; it
+  is reconnected as soon as it announces itself over mDNS.
+- Reconnection giving up after a single attempt; it now retries with growing
+  delays and again with every poll.
+- Actions being dropped without an error while the session was being
+  reopened, for example after one of the ESP RainMaker Apps had taken it over.
+- Entities staying unavailable after the connection had already been
+  restored.
 - Vendor and product lists showing internal IDs instead of names after a
   choice, and names containing `*` being garbled.
 - Profile update repair applying the change before it was confirmed.
@@ -39,6 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   enabled.
 - Handling of invalid JSON parameters and out-of-range datetimes reported by
   devices.
+- Inconsistent entity and product names in English and Simplified Chinese.
+- Date, time and datetime entities keeping the first value they showed after
+  the device reported, or was sent, another one.
+- A `map` or `state_when` keyed by numbers or booleans no longer matching
+  what the device reports once Home Assistant had restarted, which left a
+  light without its color mode and a select, lock or fan direction unknown.
 
 ## [0.0.2] - 2026-10-15
 

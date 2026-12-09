@@ -245,7 +245,9 @@ class LocalDiscoverySteps(BindingSteps):
         matched = await self._async_message(
             MESSAGE_DEVICES_MATCHED,
             count=str(len(self._available_devices) - silent),
-            product=self._product_title(chosen) if chosen else NOTHING,
+            product=markdown_literal(
+                self._product_title(chosen) if chosen else NOTHING
+            ),
         )
         # The Other device line is only worth saying while such a device is
         # on the list; a count of none would leave a dangling "0 devices".
@@ -349,7 +351,7 @@ class LocalDiscoverySteps(BindingSteps):
         ``Light-A10-2``, the one thing about the device the user has seen; the
         node id and address mean nothing to someone holding the bulb.
         """
-        return {PLACEHOLDER_DEVICE_NAME: self._device_label(device)}
+        return {PLACEHOLDER_DEVICE_NAME: markdown_literal(self._device_label(device))}
 
     async def _test_pop(self, device: DiscoveredDevice, pop_value: str) -> str | None:
         """Try the code against the device; return the error to show, if any."""

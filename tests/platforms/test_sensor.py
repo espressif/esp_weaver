@@ -561,11 +561,11 @@ MAX_KEY = "temperature_max_threshold"
 TRANSLATIONS = {
     f"component.{DOMAIN}.common.threshold_high_title": "{device}: {sensor} too high",
     f"component.{DOMAIN}.common.threshold_high_message": (
-        "{sensor} reads {value}{unit}, above the {threshold}{unit} limit you set."
+        "{sensor} reads {value}{unit}, above the maximum threshold of {threshold}{unit}."
     ),
     f"component.{DOMAIN}.common.threshold_low_title": "{device}: {sensor} too low",
     f"component.{DOMAIN}.common.threshold_low_message": (
-        "{sensor} reads {value}{unit}, below the {threshold}{unit} limit you set."
+        "{sensor} reads {value}{unit}, below the minimum threshold of {threshold}{unit}."
     ),
 }
 
@@ -630,7 +630,9 @@ class TestThresholdAlerts:
                 "threshold": 30.0,
                 "unit": "°C",
                 "title": f"{TEST_DEVICE_NAME}: Temperature too high",
-                "message": "Temperature reads 35.0°C, above the 30.0°C limit you set.",
+                "message": (
+                    "Temperature reads 35.0°C, above the maximum threshold of 30.0°C."
+                ),
             }
         ]
 
@@ -646,7 +648,7 @@ class TestThresholdAlerts:
 
         (data,) = _data(events)
         assert data["end"] == "low"
-        assert "below the 5.0°C limit" in data["message"]
+        assert "below the minimum threshold of 5.0°C" in data["message"]
 
     async def test_staying_out_of_range_is_announced_once(
         self, hass: HomeAssistant, coordinator: MagicMock

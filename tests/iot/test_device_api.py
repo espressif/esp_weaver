@@ -842,6 +842,73 @@ class TestESPWeaverApiInternalMethods:
             assert properties is None
 
 
+class TestSessionOpenedByAWrite:
+    """A session a write reopened counts as much as one a registration opened."""
+
+    async def test_a_write_that_reconnects_leaves_the_node_available(
+        self, api: ESPWeaverApi, host: FakeHost
+    ) -> None:
+        """Another client took the session; the registration failed, the write did not.
+
+        The reconnection through ``register_device`` is refused, which marks
+        the node as not registered. The write that follows reconnects on its
+        own. The node answers, and has to be counted as available: left as it
+        was, entities stayed unavailable until the next poll.
+        """
+
+        def client(*, answers: bool) -> MagicMock:
+            up = {"now": False}
+
+            async def connect() -> bool:
+                up["now"] = answers
+                return answers
+
+            async def disconnect() -> None:
+                up["now"] = False
+
+            made = MagicMock()
+            made.connect = AsyncMock(side_effect=connect)
+            made.disconnect = AsyncMock(side_effect=disconnect)
+            made.is_connected = AsyncMock(side_effect=lambda: up["now"])
+            type(made).has_session = property(lambda self: up["now"])
+            made.get_property_values = AsyncMock(return_value=[])
+            made.drop = lambda: up.update(now=False)
+            return made
+
+        first, refused, second = (
+            client(answers=True),
+            client(answers=False),
+            client(answers=True),
+        )
+        with patch(
+            "custom_components.esp_weaver.iot.managers.connection_manager.ESPLocalCtrlClient",
+            side_effect=[first, refused, second],
+        ):
+            assert await api.register_device(
+                TEST_NODE_ID, TEST_IP_ADDRESS, TEST_PORT, process_properties=False
+            )
+            assert await api.is_device_available_async(TEST_NODE_ID)
+
+            # The device closes the connection: another client took the session.
+            first.drop()
+            assert not await api.is_device_available_async(TEST_NODE_ID)
+
+            # The reconnection is refused, the other client being mid-handshake.
+            assert not await api.register_device(
+                TEST_NODE_ID, TEST_IP_ADDRESS, TEST_PORT
+            )
+            assert not await api.is_device_available_async(TEST_NODE_ID)
+
+            # A write finds no session and opens one itself.
+            success, _ = await api._connection.connect_and_sync(
+                TEST_NODE_ID, TEST_IP_ADDRESS, TEST_PORT
+            )
+
+        assert success is True
+        assert await api.is_device_available_async(TEST_NODE_ID)
+        assert host.made == [TEST_NODE_ID, TEST_NODE_ID]
+
+
 class TestCloudControl:
     """Test cloud control methods."""
 

@@ -8,19 +8,19 @@
     "devices_matched": "已找到 {count} 台与 **{product}** 匹配的设备。",
     "other_devices": "已找到 {silent} 台 Other device（未提供型号信息）。",
     "repository_offline": "若列表中未显示您要找的厂商，请确认 Home Assistant 网络连接正常后重试。",
-    "repository_following": "当前从 pull request {source} 读取配置文件（提交 {commit}），而不是已发布的仓库。如需恢复，请在添加设备的第一步清空 pull request 字段。",
-    "repository_following_unread": "已设置从 pull request {source} 读取配置文件，但尚未读取成功。如需恢复，请在添加设备的第一步清空 pull request 字段。",
+    "repository_following": "当前从 pull request {source} 读取产品配置文件（提交 {commit}），而不是已发布的仓库。如需恢复，请在添加设备的第一步清空 pull request 字段。",
+    "repository_following_unread": "已设置从 pull request {source} 读取产品配置文件，但尚未读取成功。如需恢复，请在添加设备的第一步清空 pull request 字段。",
     "source_builtin": "内置",
     "source_local": "自定义文件",
     "source_cached": "已保存",
     "source_repo": "在线",
     "source_repo_following": "pull request {source}",
     "mismatch_model": "设备型号缺失，或与所选产品不一致。",
-    "mismatch_sdk": "所选产品没有适用于此设备固件的 profile。",
+    "mismatch_sdk": "所选产品没有适用于此设备固件的配置文件。",
     "threshold_high_title": "{device}：{sensor} 过高",
-    "threshold_high_message": "{sensor} 当前为 {value}{unit}，高于你设置的上限 {threshold}{unit}。",
+    "threshold_high_message": "{sensor} 当前为 {value}{unit}，高于设定的上限 {threshold}{unit}。",
     "threshold_low_title": "{device}：{sensor} 过低",
-    "threshold_low_message": "{sensor} 当前为 {value}{unit}，低于你设置的下限 {threshold}{unit}。"
+    "threshold_low_message": "{sensor} 当前为 {value}{unit}，低于设定的下限 {threshold}{unit}。"
   },
   "exceptions": {
     "profile_unbound": {
@@ -36,31 +36,31 @@
       "message": "最大阈值 ({value}) 必须大于最小阈值 ({min_value})。"
     },
     "import_bad_filename": {
-      "message": "`{filename}` 不是有效的 profile 文件名。文件名必须以 .yaml 或 .yml 结尾，且不能包含目录路径。"
+      "message": "`{filename}` 不是有效的产品配置文件名。文件名必须以 .yaml 或 .yml 结尾，且不能包含目录路径。"
     },
     "import_download_failed": {
-      "message": "无法从 {url} 下载 profile：{error}"
+      "message": "无法从 {url} 下载产品配置文件：{error}"
     },
     "import_too_large": {
-      "message": "{url} 指向的文件大小超过 profile 的 {limit} KB 限制。请确认链接直接指向 profile 文件。"
+      "message": "{url} 指向的文件大小超过产品配置文件的 {limit} KB 限制。请确认网址直接指向产品配置文件。"
     },
     "import_not_text": {
-      "message": "{url} 的文件不是 UTF-8 文本。如果这是 GitHub 文件页面，请使用 raw 链接。"
+      "message": "{url} 的文件不是 UTF-8 文本。如果这是 GitHub 文件页面，请使用 raw 网址。"
     },
     "import_invalid": {
-      "message": "下载的 profile `{filename}` 校验失败，因此未保存：{detail}"
+      "message": "下载的产品配置文件 `{filename}` 校验失败，因此未保存：{detail}"
     },
     "import_exists": {
       "message": "`{filename}` 已存在。如需替换，请在调用该动作时启用覆盖选项。"
     },
     "import_write_failed": {
-      "message": "无法将 `{filename}` 写入 profile 目录：{error}"
+      "message": "无法将 `{filename}` 写入产品配置文件目录：{error}"
     },
     "reload_filename_without_url": {
-      "message": "请输入要下载的 profile 网址；如果只需重新加载现有 profile，请将网址和文件名都留空。"
+      "message": "请输入要下载的产品配置文件的网址；如果只需重新加载现有产品配置文件，请将网址和文件名都留空。"
     },
     "upload_too_large": {
-      "message": "`{filename}` 的大小超过 profile 的 {limit} KB 限制。请确认选择了正确的文件。"
+      "message": "`{filename}` 的大小超过产品配置文件的 {limit} KB 限制。请确认选择了正确的文件。"
     },
     "upload_not_text": {
       "message": "上传的文件不是 UTF-8 文本。请另存为 UTF-8 后重新选择。"
@@ -92,6 +92,9 @@
     "command_not_accepted": {
       "message": "{entity} 不支持 {command}。支持的命令：{accepted}。"
     },
+    "command_not_offered": {
+      "message": "{entity} 不支持 {command}。"
+    },
     "remote_no_commands": {
       "message": "{entity} 没有可单独发送的命令。请选择一个活动来开启它。"
     },
@@ -102,21 +105,21 @@
       "message": "{entity} 没有已保存的命令可删除。"
     },
     "upload_invalid": {
-      "message": "profile `{filename}` 校验失败，因此未保存：{detail}"
+      "message": "产品配置文件 `{filename}` 校验失败，因此未保存：{detail}"
     }
   },
   "config": {
     "step": {
       "user": {
         "title": "添加 ESP-Weaver 设备",
-        "description": "如果您想要更新自定义产品，可在此上传产品配置文件。",
+        "description": "如需更新自定义产品，可在此上传产品配置文件。",
         "data": {
           "profile_file": "产品配置文件",
           "overwrite": "替换现有同名文件",
           "repository_source": "从 pull request 读取仓库"
         },
         "data_description": {
-          "overwrite": "仅在需要替换同名自定义配置文件时启用。",
+          "overwrite": "仅在需要替换同名的自定义产品配置文件时启用。",
           "repository_source": "留空即使用已发布的仓库。输入 pull request 编号或 URL，可使用其最新提交生成的产品列表；该选择会一直生效，直到清空此字段。"
         }
       },
@@ -128,7 +131,7 @@
         }
       },
       "rainmaker_login": {
-        "title": "RainMaker 登录",
+        "title": "登录 ESP RainMaker",
         "description": "请登录 ESP RainMaker 账户，以查看并添加账户中的设备。",
         "data": {
           "rainmaker_region": "区域",
@@ -136,7 +139,7 @@
           "password": "密码"
         },
         "data_description": {
-          "rainmaker_region": "设备注册所在的 RainMaker 区域。"
+          "rainmaker_region": "设备注册所在的 ESP RainMaker 区域。"
         }
       },
       "cloud_action_select": {
@@ -224,23 +227,23 @@
       "invalid_pop": "PoP 无效，请检查后重试。",
       "cannot_connect": "无法连接到设备。请确认设备已开机，并与 Home Assistant 连接到同一网络。",
       "invalid_device_selection": "请从列表中选择一个设备。",
-      "rainmaker_not_logged_in": "请先登录 RainMaker。",
-      "rainmaker_login_failed": "无法登录 RainMaker，请检查账户凭据。",
+      "rainmaker_not_logged_in": "请先登录 ESP RainMaker。",
+      "rainmaker_login_failed": "无法登录 ESP RainMaker，请检查账户凭据。",
       "provisioning_failed": "无法设置设备。请确认设备处于配网模式后重试。",
       "wifi_ssid_required": "请输入 Wi-Fi SSID。",
       "wifi_password_required": "请输入 Wi-Fi 密码。不支持开放网络。",
-      "profile_import_failed": "profile 导入失败，因此未保存：{error}",
-      "import_bad_filename": "`{filename}` 不是有效的 profile 文件名。文件名必须以 .yaml 或 .yml 结尾，且不能包含目录路径。",
-      "import_exists": "`{filename}` 已存在。如需替换，请启用“替换现有同名文件”。",
-      "import_write_failed": "无法将 `{filename}` 写入 profile 目录：{error}",
+      "profile_import_failed": "产品配置文件导入失败，因此未保存：{error}",
+      "import_bad_filename": "`{filename}` 不是有效的产品配置文件名。文件名必须以 .yaml 或 .yml 结尾，且不能包含目录路径。",
+      "import_exists": "`{filename}` 已存在。如需替换，请启用「替换现有同名文件」。",
+      "import_write_failed": "无法将 `{filename}` 写入产品配置文件目录：{error}",
       "upload_expired": "该上传已失效，请重新选择文件。",
-      "upload_invalid": "profile `{filename}` 校验失败，因此未保存：{detail}",
+      "upload_invalid": "产品配置文件 `{filename}` 校验失败，因此未保存：{detail}",
       "upload_not_text": "所选文件不是 UTF-8 文本。请另存为 UTF-8 后重新选择。",
-      "upload_too_large": "`{filename}` 的大小超过 profile 的 {limit} KB 限制。请确认选择了正确的文件。",
+      "upload_too_large": "`{filename}` 的大小超过产品配置文件的 {limit} KB 限制。请确认选择了正确的文件。",
       "upload_unreadable": "无法读取所选文件：{error}",
-      "profile_unknown": "请从列表中选择产品。输入只用于过滤列表。",
+      "profile_unknown": "请从列表中选择产品。输入的内容仅用于筛选列表。",
       "profile_fetch_failed": "无法加载所选产品。请检查网络连接，或选择其他产品。",
-      "vendor_unknown": "请从列表中选择厂商。输入只用于过滤列表。",
+      "vendor_unknown": "请从列表中选择厂商。输入的内容仅用于筛选列表。",
       "provisioning_not_in_cloud": "设备已连接 Wi-Fi，但尚未出现在您的 ESP RainMaker 账户中。请稍候片刻再重试。",
       "provisioning_ambiguous": "设置期间有多台设备加入了您的账户（{error}），因此无法确定哪一台是新设备。当前没有添加任何设备，请改从云端设备列表中选择。",
       "repository_source_invalid": "请输入 pull request 编号（如 `123`），或其 GitHub 页面 URL。",
@@ -248,6 +251,7 @@
     },
     "abort": {
       "already_configured": "此设备已配置。",
+      "already_in_progress": "此设备正在另一个对话框中添加。请先完成或关闭那个对话框。",
       "no_devices_found": "未找到设备。请确认设备已开机，并与 Home Assistant 连接到同一网络，然后重试。",
       "security_unknown": "**{device_name}** 在连接设置期间没有响应，因此未添加。请等待设备完成启动后重试。",
       "node_unread": "已连接设备，但设备未提供完成添加所需的信息。请确认设备在线后重试。",
@@ -277,7 +281,7 @@
     },
     "rainmaker_region": {
       "options": {
-        "global": "全球 (api.rainmaker.espressif.com)"
+        "global": "全球（api.rainmaker.espressif.com）"
       }
     },
     "nav_action": {
@@ -298,7 +302,7 @@
       },
       "profile_select": {
         "title": "选择 {vendor} 产品",
-        "description": "当前产品：**{current}**\n\n选择新产品。输入关键字可过滤，只有必要时才会显示来源。",
+        "description": "当前产品：**{current}**\n\n选择新产品。输入关键字可筛选列表，仅在必要时显示来源。",
         "data": {
           "profile": "产品",
           "action": "操作"
@@ -310,9 +314,9 @@
       }
     },
     "error": {
-      "profile_unknown": "请从列表中选择产品。输入只用于过滤列表。",
+      "profile_unknown": "请从列表中选择产品。输入的内容仅用于筛选列表。",
       "profile_fetch_failed": "无法加载所选产品。请检查网络连接，或选择其他产品。",
-      "vendor_unknown": "请从列表中选择厂商。输入只用于过滤列表。"
+      "vendor_unknown": "请从列表中选择厂商。输入的内容仅用于筛选列表。"
     },
     "abort": {
       "node_unread": "设备尚未提供更换产品所需的信息。请确认设备在线后重试。",
@@ -410,7 +414,7 @@
         }
       },
       "low_power_sleep": {
-        "name": "低功耗睡眠",
+        "name": "睡眠状态",
         "state": {
           "awake": "唤醒",
           "light_sleep": "浅度睡眠",
@@ -562,7 +566,7 @@
     },
     "alarm_control_panel": {
       "alarm_panel": {
-        "name": "安防面板"
+        "name": "报警面板"
       }
     },
     "button": {
@@ -584,18 +588,18 @@
         "name": "空调"
       },
       "thermostat": {
-        "name": "温控器"
+        "name": "恒温器"
       }
     },
     "cover": {
       "external_blinds": {
-        "name": "外遮阳"
+        "name": "外置百叶窗"
       },
       "garage_door": {
         "name": "车库门"
       },
       "internal_blinds": {
-        "name": "内遮阳"
+        "name": "内置百叶窗"
       }
     },
     "event": {
@@ -628,7 +632,7 @@
     },
     "media_player": {
       "speaker": {
-        "name": "音箱"
+        "name": "扬声器"
       },
       "tv": {
         "name": "电视"
@@ -636,7 +640,7 @@
     },
     "remote": {
       "remote": {
-        "name": "遥控"
+        "name": "遥控器"
       }
     },
     "select": {
@@ -654,7 +658,7 @@
         "name": "添加 Zigbee 设备"
       },
       "outlet": {
-        "name": "插座"
+        "name": "电源插座"
       },
       "paused": {
         "name": "已暂停"
@@ -666,7 +670,7 @@
         "name": "运行中"
       },
       "socket": {
-        "name": "电源插座"
+        "name": "插座"
       },
       "switch": {
         "name": "开关"
@@ -685,7 +689,7 @@
     },
     "vacuum": {
       "vacuum": {
-        "name": "吸尘器"
+        "name": "扫地机器人"
       }
     },
     "valve": {
@@ -701,12 +705,12 @@
   },
   "issues": {
     "profile_invalid": {
-      "title": "设备 profile {filename} 无效",
-      "description": "ESP-Weaver 无法从 `{directory}` 加载 profile `{filename}`，因此不会在产品列表中显示。已经使用其保存副本的设备不受影响。\n\n校验错误：\n\n```\n{detail}\n```\n\n修正 profile 后，执行 `esp_weaver.reload` 动作或重新加载集成。"
+      "title": "产品配置文件 {filename} 无效",
+      "description": "ESP-Weaver 无法从 `{directory}` 加载产品配置文件 `{filename}`，因此不会在产品列表中显示。已经使用其保存副本的设备不受影响。\n\n校验错误：\n\n```\n{detail}\n```\n\n修正产品配置文件后，执行 `esp_weaver.reload` 动作或重新加载集成。"
     },
     "profile_misplaced": {
-      "title": "升级时会删除设备 profile {filename}",
-      "description": "profile `{filename}` 存放在 `{directory}` 中，ESP-Weaver 升级时会替换该目录。\n\n请将 profile 移至 Home Assistant 配置目录中的 `{custom_dir}`，然后执行 `esp_weaver.reload` 动作。升级时会保留该目录中的 profile。"
+      "title": "升级时会删除产品配置文件 {filename}",
+      "description": "产品配置文件 `{filename}` 存放在 `{directory}` 中，ESP-Weaver 升级时会替换该目录。\n\n请将产品配置文件移至 Home Assistant 配置目录中的 `{custom_dir}`，然后执行 `esp_weaver.reload` 动作。升级时会保留该目录中的产品配置文件。"
     },
     "profile_update": {
       "title": "{product_label} 有可用的产品更新",
@@ -726,16 +730,16 @@
   },
   "services": {
     "reload": {
-      "name": "重新加载或导入设备 profile",
-      "description": "重新加载本地 profile 目录、在线 profile 列表和所有 ESP-Weaver 设备。如需先导入 profile，请提供其网址；校验失败的 profile 不会保存。",
+      "name": "重新加载或导入产品配置文件",
+      "description": "重新加载本地产品配置文件目录、在线产品配置文件列表和所有 ESP-Weaver 设备。如需先导入产品配置文件，请提供其网址；校验失败的产品配置文件不会保存。",
       "fields": {
         "url": {
           "name": "网址",
-          "description": "profile YAML 文件的网址。留空则重新加载现有 profile。GitHub 文件页面和 gist 网址会自动转换为 raw 网址。"
+          "description": "产品配置文件（YAML）的网址。留空则重新加载现有产品配置文件。GitHub 文件页面和 gist 网址会自动转换为 raw 网址。"
         },
         "filename": {
           "name": "文件名",
-          "description": "下载后保存的文件名。默认取自链接中的文件名。"
+          "description": "下载后保存的文件名。默认取自网址中的文件名。"
         },
         "overwrite": {
           "name": "覆盖",

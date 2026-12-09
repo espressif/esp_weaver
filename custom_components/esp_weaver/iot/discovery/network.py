@@ -64,6 +64,9 @@ class DeviceHost(Protocol):
     def is_cloud_device(self, node_id: str) -> bool:
         """Say whether the node is controlled through the cloud instead."""
 
+    async def is_device_available_async(self, node_id: str) -> bool:
+        """Say whether the node's session is up and its connection healthy."""
+
     def protocol_of(self, node_id: str) -> LocalProtocol:
         """Return the local control protocol the node was set up with."""
 
@@ -166,7 +169,7 @@ async def async_discover_devices(host: IotHost) -> list[DiscoveredDevice]:
             await asyncio.sleep(DISCOVERY_SETTLE_TIME)
         except TimeoutError:
             _LOGGER.debug(
-                "Device discovery timed out after %s seconds, returning %d device(s)",
+                "Device discovery timed out after %s seconds; devices found: %d",
                 DISCOVERY_TIMEOUT,
                 len(listener.devices),
             )
@@ -318,21 +321,30 @@ class GlobalMDNSListener(BaseMDNSListener):
         # where the node lives is brought up to date.
         self.host.address_seen(node_id, ip, port)
 
-        # Do not reconnect a connected device on an announcement; only update
-        # its address.
-        if self.api.registry.get_client(node_id) and self._record_endpoint(
-            node_id, ip, port
-        ):
+        # A device that answers is not reconnected on an announcement; only
+        # its address is brought up to date. One that does not answer is
+        # connected to: announcing itself is how a device that was switched
+        # off says it is back, and waiting for the next poll to notice would
+        # leave it unavailable for up to a minute longer.
+        if await self.api.is_device_available_async(node_id):
+            self._record_endpoint(node_id, ip, port)
             return
 
         try:
-            await self.api.register_device(node_id, ip, port)
-            _LOGGER.info(
-                "Successfully updated device %s via mDNS at %s:%s",
-                node_id,
-                ip,
-                port,
-            )
+            if await self.api.register_device(node_id, ip, port):
+                _LOGGER.info(
+                    "Connected to device %s at %s:%s on its mDNS announcement",
+                    node_id,
+                    ip,
+                    port,
+                )
+            else:
+                _LOGGER.debug(
+                    "Device %s announced itself at %s:%s but did not accept a session",
+                    node_id,
+                    ip,
+                    port,
+                )
         except OSError as err:
             # Network errors during device update are expected and recoverable
             _LOGGER.warning(
@@ -361,16 +373,15 @@ class GlobalMDNSListener(BaseMDNSListener):
 
         return True
 
-    def _record_endpoint(self, node_id: str, ip: str, port: int) -> bool:
-        """Note where a device is now answering from, without connecting to it.
+    def _record_endpoint(self, node_id: str, ip: str, port: int) -> None:
+        """Note where a connected device now says it is, without reconnecting.
 
-        Returns:
-            True if the registry knew the device; False if a full reconnection
-            is needed.
+        The session it has is left alone. If the device really has moved,
+        that session ends, and the reconnection dials the address noted here.
         """
         device = self.api.registry.get_device(node_id)
         if device is None:
-            return False
+            return
 
         if (device.ip, device.port) == (ip, port):
             _LOGGER.debug(
@@ -379,7 +390,7 @@ class GlobalMDNSListener(BaseMDNSListener):
                 ip,
                 port,
             )
-            return True
+            return
 
         _LOGGER.info(
             "Updated IP/port for connected device %s: %s:%s -> %s:%s",
@@ -390,7 +401,6 @@ class GlobalMDNSListener(BaseMDNSListener):
             port,
         )
         self.api.registry.register_device(node_id, ip, port)
-        return True
 
 
 class ESPDeviceListener(BaseMDNSListener):

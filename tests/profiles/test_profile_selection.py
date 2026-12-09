@@ -163,6 +163,60 @@ def _doc(
     }
 
 
+def _keyed_doc(declared: bool = True) -> dict[str, Any]:
+    """Return a product whose mappings are keyed by numbers and a boolean.
+
+    As a profile is written: a `map` or a `state_when` is keyed by what the
+    device reports, and that is a number or a boolean as often as text.
+    """
+    typed = {"data_type": "int"} if declared else {}
+    powered = {"data_type": "bool"} if declared else {}
+    doc = _doc(device_type="esp.device.other", entity_name="Mode")
+    doc["devices"][0]["entities"] = [
+        {
+            "platform": "sensor",
+            "name": "Mode",
+            "key": "mode",
+            "attributes": {
+                "state": {
+                    "param": "Mode",
+                    **typed,
+                    "map": {0: "off", 1: "low", 2: "high"},
+                },
+                "power": {
+                    "param": "Power",
+                    **powered,
+                    "optional": True,
+                    "state_when": {False: "off"},
+                },
+                "label": {
+                    "param": "Label",
+                    "data_type": "string",
+                    "optional": True,
+                    "map": {"1": "one", "__pairs__": "pairs"},
+                },
+            },
+        }
+    ]
+    return doc
+
+
+def _mappings(content: dict[str, Any] | None) -> dict[str, dict[Any, Any]]:
+    """Return the value-keyed mappings of the product `_keyed_doc` builds."""
+    assert content is not None
+    attributes = content["devices"][0]["entities"][0]["attributes"]
+    return {
+        "map": attributes["state"]["map"],
+        "state_when": attributes["power"]["state_when"],
+        "text": attributes["label"]["map"],
+    }
+
+
+def _keys(mapping: dict[Any, Any]) -> list[tuple[str, Any]]:
+    """Return a mapping's keys with their types, which `==` on True and 1 hides."""
+    return [(type(key).__name__, key) for key in mapping]
+
+
 def _candidate(
     source: str = SOURCE_LOCAL, doc: dict[str, Any] | None = None
 ) -> ProductCandidate:
@@ -421,6 +475,75 @@ class TestStore:
         reread = fresh.get(candidate.id, candidate.hash)
         assert reread is not None
         assert reread.origin == SOURCE_LOCAL
+
+    @pytest.mark.parametrize("declared", [True, False])
+    async def test_a_mapping_keeps_its_keys_across_a_restart(
+        self, hass: HomeAssistant, declared: bool
+    ) -> None:
+        """A number the device reports is still found in `map` after a restart.
+
+        The store is JSON, whose keys are text; a mapping keyed by anything
+        else is written so that it reads back as it was, with or without a
+        `data_type` beside it.
+        """
+        candidate = _candidate(doc=_keyed_doc(declared))
+        await (await async_get_store(hass)).async_put(candidate)
+
+        fresh = ProfileStore(hass)
+        await fresh.async_load()
+        reread = fresh.get(candidate.id, candidate.hash)
+
+        assert reread is not None
+        assert reread.content == candidate.content
+        was, now = _mappings(candidate.content), _mappings(reread.content)
+        assert _keys(now["map"]) == [("int", 0), ("int", 1), ("int", 2)]
+        assert _keys(now["state_when"]) == [("bool", False)]
+        assert _keys(now["text"]) == _keys(was["text"])
+        assert reread.hash == candidate.hash
+
+    async def test_a_record_stored_with_text_keys_is_read_by_its_data_type(
+        self, hass: HomeAssistant, hass_storage: dict[str, Any]
+    ) -> None:
+        """What earlier versions wrote is repaired where the type is declared."""
+        candidate = _candidate(doc=_keyed_doc())
+        await (await async_get_store(hass)).async_put(candidate)
+        record = hass_storage[STORAGE_KEY]["data"]["products"][
+            f"{candidate.id}@{candidate.hash}"
+        ]
+        # As 0.0.2 left it on disk: the content as JSON, every key text.
+        record["content"] = json.loads(json.dumps(candidate.content))
+
+        fresh = ProfileStore(hass)
+        await fresh.async_load()
+        reread = fresh.get(candidate.id, candidate.hash)
+
+        assert reread is not None
+        now = _mappings(reread.content)
+        assert _keys(now["map"]) == [("int", 0), ("int", 1), ("int", 2)]
+        assert _keys(now["state_when"]) == [("bool", False)]
+        assert _keys(now["text"]) == [("str", "1"), ("str", "__pairs__")]
+
+    async def test_text_keys_without_a_data_type_are_left_as_stored(
+        self, hass: HomeAssistant, hass_storage: dict[str, Any]
+    ) -> None:
+        """Nothing says what such a key was, so it is not guessed at."""
+        candidate = _candidate(doc=_keyed_doc(declared=False))
+        await (await async_get_store(hass)).async_put(candidate)
+        record = hass_storage[STORAGE_KEY]["data"]["products"][
+            f"{candidate.id}@{candidate.hash}"
+        ]
+        record["content"] = json.loads(json.dumps(candidate.content))
+
+        fresh = ProfileStore(hass)
+        await fresh.async_load()
+        reread = fresh.get(candidate.id, candidate.hash)
+
+        assert reread is not None
+        assert _keys(_mappings(reread.content)["map"]) == [
+            ("str", "0"),
+            ("str", "1"),
+            ("str", "2"),
+        ]
 
     async def test_a_record_the_schema_now_refuses_is_not_offered(
         self,
@@ -878,6 +1001,27 @@ class TestRepositoryCopy:
         [other] = catalog.by_id("other/thing")
         assert other.content is None
         assert catalog.repository_synced_at is not None
+
+    async def test_a_mapping_in_the_copy_keeps_its_keys_across_a_restart(
+        self,
+        hass: HomeAssistant,
+        aioclient_mock: AiohttpClientMocker,
+        repository: None,
+    ) -> None:
+        """A product picked offline maps the numbers it mapped when downloaded."""
+        _serve(aioclient_mock, _keyed_doc())
+        await async_refresh_catalog(hass, online=True)
+        [picked] = (await _pick(hass)).by_id("acme/plug")
+        domain_data(hass).mirror = None  # As a restart would leave it.
+
+        catalog = await async_refresh_catalog(hass, online=False)
+
+        [offered] = catalog.by_id("acme/plug")
+        assert offered.content is not None
+        assert offered.content == picked.content
+        now = _mappings(offered.content)
+        assert _keys(now["map"]) == [("int", 0), ("int", 1), ("int", 2)]
+        assert _keys(now["state_when"]) == [("bool", False)]
 
     async def test_an_unchanged_product_is_not_downloaded_again(
         self,

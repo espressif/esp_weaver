@@ -26,6 +26,7 @@ class ESPWeaverDateTime(ESPWeaverMomentEntity[datetime], DateTimeEntity):
 
     def _configure(self) -> None:
         """Settle whether this parameter counts seconds or spells a timestamp."""
+        super()._configure()
         primary = self._binding.primary
         self._epoch = primary is not None and primary.spec.data_type in EPOCH_TYPES
 

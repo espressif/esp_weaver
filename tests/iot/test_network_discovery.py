@@ -6,6 +6,7 @@
 
 import asyncio
 from collections.abc import Coroutine
+import logging
 import socket
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -34,6 +35,8 @@ from custom_components.esp_weaver.iot.specs.protocols import (
     PROTOCOL_NEO,
 )
 from tests.fakes import FakeHost
+
+NETWORK_LOGGER = "custom_components.esp_weaver.iot.discovery.network"
 
 
 def _found(node_id: str, ip: str = "192.168.1.100", **fields: Any) -> DiscoveredDevice:
@@ -333,6 +336,8 @@ class TestGlobalMDNSListener:
         """Create mock API instance."""
         api = MagicMock()
         api.register_device = AsyncMock()
+        api.is_device_available_async = AsyncMock(return_value=False)
+        api.is_cloud_device.return_value = False
         api.protocol_of.return_value = PROTOCOL_CLASSIC
         return api
 
@@ -372,9 +377,6 @@ class TestGlobalMDNSListener:
     ) -> None:
         """Test known device triggers update when not connected."""
         mock_host.configured = {"node123"}
-        # Device is not connected (no active client)
-        mock_api.registry.get_client.return_value = None
-        mock_api.is_cloud_device.return_value = False
         listener = GlobalMDNSListener(mock_host, api=mock_api)
 
         await listener._async_process_service(
@@ -387,14 +389,81 @@ class TestGlobalMDNSListener:
         # The host is told where the node is, for the entry to follow.
         assert mock_host.addresses == [("node123", "192.168.1.100", 8080)]
 
+    async def test_a_device_back_at_the_same_address_is_connected_to(
+        self,
+        mock_host: FakeHost,
+        mock_api: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Switched off and on again: its old client is there, its session is not.
+
+        The announcement is the device saying it is back. Skipped because the
+        address had not changed, it left the device unavailable until the
+        next poll.
+        """
+        mock_host.configured = {"node123"}
+        mock_api.registry.get_client.return_value = MagicMock()
+        mock_api.registry.get_device.return_value = MagicMock(
+            ip="192.168.1.100", port=8080
+        )
+        mock_api.is_device_available_async.return_value = False
+        mock_api.register_device.return_value = True
+        listener = GlobalMDNSListener(mock_host, api=mock_api)
+
+        with caplog.at_level(logging.DEBUG, logger=NETWORK_LOGGER):
+            await listener._async_process_service(
+                _found("node123", port=8080, device_name="Device"), "added"
+            )
+
+        mock_api.register_device.assert_called_once_with(
+            "node123", "192.168.1.100", 8080
+        )
+        assert "Connected to device node123" in caplog.text
+        assert "already connected" not in caplog.text
+
+    async def test_an_announcement_that_does_not_lead_to_a_session_claims_none(
+        self,
+        mock_host: FakeHost,
+        mock_api: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """The device announced itself but refused the session; nothing says it connected."""
+        mock_host.configured = {"node123"}
+        mock_api.register_device.return_value = False
+        listener = GlobalMDNSListener(mock_host, api=mock_api)
+
+        with caplog.at_level(logging.DEBUG, logger=NETWORK_LOGGER):
+            await listener._async_process_service(
+                _found("node123", port=8080, device_name="Device"), "added"
+            )
+
+        mock_api.register_device.assert_called_once()
+        assert "Connected to device" not in caplog.text
+        assert "did not accept a session" in caplog.text
+
+    async def test_a_network_error_while_connecting_is_logged_not_raised(
+        self,
+        mock_host: FakeHost,
+        mock_api: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """An announcement is handled in the background; an error ends there."""
+        mock_host.configured = {"node123"}
+        mock_api.register_device.side_effect = OSError("No route to host")
+        listener = GlobalMDNSListener(mock_host, api=mock_api)
+
+        await listener._async_process_service(
+            _found("node123", port=8080, device_name="Device"), "added"
+        )
+
+        assert "Failed to update device node123" in caplog.text
+
     async def test_process_service_connected_device_ip_change(
         self, mock_host: FakeHost, mock_api: MagicMock
     ) -> None:
         """Test connected device updates IP/port without full reconnect."""
         mock_host.configured = {"node123"}
-        # Device is connected (has active client)
-        mock_api.registry.get_client.return_value = MagicMock()
-        mock_api.is_cloud_device.return_value = False
+        mock_api.is_device_available_async.return_value = True
         mock_device = MagicMock()
         mock_device.ip = "192.168.1.50"
         mock_device.port = 8080
@@ -419,9 +488,7 @@ class TestGlobalMDNSListener:
     ) -> None:
         """Test connected device with same IP skips update entirely."""
         mock_host.configured = {"node123"}
-        # Device is connected (has active client)
-        mock_api.registry.get_client.return_value = MagicMock()
-        mock_api.is_cloud_device.return_value = False
+        mock_api.is_device_available_async.return_value = True
         mock_device = MagicMock()
         mock_device.ip = "192.168.1.100"
         mock_device.port = 8080
@@ -434,8 +501,25 @@ class TestGlobalMDNSListener:
 
         # Should NOT call register_device (no change needed)
         mock_api.register_device.assert_not_called()
+        mock_api.registry.register_device.assert_not_called()
         # The host hears every announcement and decides itself whether it moved.
         assert mock_host.addresses == [("node123", "192.168.1.100", 8080)]
+
+    async def test_a_connected_device_the_registry_lost_is_left_alone(
+        self, mock_host: FakeHost, mock_api: MagicMock
+    ) -> None:
+        """Unregistered between the two looks: there is no address to move."""
+        mock_host.configured = {"node123"}
+        mock_api.is_device_available_async.return_value = True
+        mock_api.registry.get_device.return_value = None
+        listener = GlobalMDNSListener(mock_host, api=mock_api)
+
+        await listener._async_process_service(
+            _found("node123", port=8080, device_name="Device"), "added"
+        )
+
+        mock_api.register_device.assert_not_called()
+        mock_api.registry.register_device.assert_not_called()
 
 
 class TestBaseMDNSListener:
@@ -1099,7 +1183,7 @@ class TestGlobalMDNSListenerAcrossProtocols:
         """An API with one node, not connected at the moment."""
         api = MagicMock()
         api.register_device = AsyncMock()
-        api.registry.get_client.return_value = None
+        api.is_device_available_async = AsyncMock(return_value=False)
         api.is_cloud_device.return_value = False
         return api
 

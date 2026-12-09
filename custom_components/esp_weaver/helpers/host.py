@@ -24,6 +24,7 @@ from .signals import (
     signal_binding_discovered,
     signal_binding_removed,
     signal_connection_error,
+    signal_connection_made,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -97,6 +98,11 @@ class HomeAssistantHost:
             removed.append((entry.domain, entry.unique_id.removeprefix(prefix)))
 
         return removed
+
+    @callback
+    def connection_made(self, node_id: str) -> None:
+        """Tell the node's coordinator that a session to the node is up."""
+        async_dispatcher_send(self._hass, signal_connection_made(node_id))
 
     @callback
     def connection_lost(self, node_id: str) -> None:
