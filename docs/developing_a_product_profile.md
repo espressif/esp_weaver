@@ -9,7 +9,7 @@ as expected. How the integration handles a profile - how the list is
 assembled, how an edit takes effect, the effect of changing each field - is
 specified in [Device profiles in detail](device_profiles_in_detail.md); what a file
 may legally contain is specified in the profile repository's
-[Profile format](https://github.com/espressif/esp-weaver-profiles/blob/master/docs/profile_format.md).
+[Profile format](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format.md).
 
 A device that runs standard RainMaker firmware and has only one standard
 device type on its node requires no profile: select the built-in Espressif

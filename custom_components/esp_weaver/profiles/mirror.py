@@ -41,7 +41,7 @@ _LOGGER = logging.getLogger(__name__)
 # as raw files: `index.json` at the root, each product at its index `path`. A
 # tuple so that a second base serving the same tree can be added; they are
 # tried in order, the first to answer used.
-PROFILE_SOURCES: Final[tuple[str, ...]] = (f"{GITHUB_RAW}/{UPSTREAM_REPO}/master/",)
+PROFILE_SOURCES: Final[tuple[str, ...]] = (f"{GITHUB_RAW}/{UPSTREAM_REPO}/main/",)
 
 STORAGE_KEY: Final = f"{DOMAIN}.repository"
 STORAGE_VERSION: Final = 1

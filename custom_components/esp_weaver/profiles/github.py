@@ -35,7 +35,7 @@ from .schema import ProfileError
 _LOGGER = logging.getLogger(__name__)
 
 GITHUB_API: Final = "https://api.github.com"
-# The profile repository: the published index is built from its master, its
+# The profile repository: the published index is built from its main, its
 # pull requests are what is read here, and its CI publishes their indexes.
 UPSTREAM_REPO: Final = "espressif/esp-weaver-profiles"
 # The branch the indexes are published on, and the file per pull request.
