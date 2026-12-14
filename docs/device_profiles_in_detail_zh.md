@@ -16,7 +16,7 @@ profile 之后的参考手册。首次编写 profile 时——固件侧需要确
 
 ## 文件结构
 
-本文件格式的规范说明在 profile 仓库的[产品 Profile 文件格式](https://github.com/espressif/esp-weaver-profiles/blob/master/docs/profile_format_zh.md)：字段规则、语言代码、内容哈希与索引以该文为准。本节为概览，下文说明集成如何使用此类文件。
+本文件格式的规范说明在 profile 仓库的[产品 Profile 文件格式](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format_zh.md)：字段规则、语言代码、内容哈希与索引以该文为准。本节为概览，下文说明集成如何使用此类文件。
 
 一份完整可用的文件——与[开发产品 Profile：从固件到 Home Assistant](developing_a_product_profile_zh.md#完整示例)
 中相同的示例，固件上报型号为 `L3` 的一台调光灯：
@@ -249,7 +249,7 @@ scp plug.yaml root@homeassistant:/config/esp_weaver/acme/
 [`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles)——用于 ESP RainMaker 设备的文件路径为 `vendors/<厂商>/classic/<产品>.yaml`，用于 ESP RainMaker Neo 设备的为 `vendors/<厂商>/neo/<产品>.yaml`；两种设备都支持的产品在两个目录下各放一份。仓库不接受直接放在 `vendors/<厂商>/` 下的文件。合并后所有用户在添加设备时都能在列表中看到该产品。提交方法和评审要点见该仓库的 README。
 
 仓库根目录的 `index.json` 列出每个产品的标识、厂商与产品的显示名及译名（`vendor_label`、`vendor_labels`、`product_label`、`product_labels`）、`model`、路径与内容哈希，由仓库自带的工具（`tools/build_index.sh`，基于 `tools/profilelib/`）生成：该工具实现与集成相同的 schema
-和内容哈希，工具接受的文件即集成会列出并加载的文件；所依据的格式规范见仓库的[产品 Profile 文件格式](https://github.com/espressif/esp-weaver-profiles/blob/master/docs/profile_format_zh.md)。厂商的 PR 应包含的内容、仓库 CI 的检查项、索引的重新生成方法和评审要点，以该仓库的 README
+和内容哈希，工具接受的文件即集成会列出并加载的文件；所依据的格式规范见仓库的[产品 Profile 文件格式](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format_zh.md)。厂商的 PR 应包含的内容、仓库 CI 的检查项、索引的重新生成方法和评审要点，以该仓库的 README
 为准，此处不重复。集成一侧只获取整份索引，不按型号查询；文件只在选中该产品时下载，之后仅在索引显示其哈希变化时重新下载，并要求每份下载内容的哈希与索引一致。乐鑫自己的产品也在该仓库中（`vendors/espressif/`）维护；集成内置的 `device_profiles/espressif/` 由维护者在修改仓库的同时手动修改并提交。两个仓库的 CI 均不跨仓库同步或比对（包括两份 profile 代码），由维护者使用 `tools/check_shipped_profiles.py` 与
 `tools/check_profile_code_sync.py` 对照本地检出的仓库手动校验。
 
@@ -430,7 +430,7 @@ key 则没有，可在 `custom_components/esp_weaver/translations/<语言>.json`
 ### 顶级字段
 
 顶级字段——`version`、`vendor`、`vendor_label`、`vendor_labels`、`product`、`product_label`、`product_labels`、`model`、`devices`、`services`——的规范在
-profile 仓库的[产品 Profile 文件格式](https://github.com/espressif/esp-weaver-profiles/blob/master/docs/profile_format_zh.md)，ID、语言代码、型号等规则以该文为准，此处不重复。本节以下为由集成解释的各块字段。
+profile 仓库的[产品 Profile 文件格式](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format_zh.md)，ID、语言代码、型号等规则以该文为准，此处不重复。本节以下为由集成解释的各块字段。
 
 ### device 块
 

@@ -2,7 +2,7 @@
 
 [English](developing_a_product_profile.md)
 
-本指南面向首次为自有产品编写 profile（即界面中的「产品配置文件」）的固件开发者。完成本指南的步骤后，将得到一份可直接使用的 profile；实体未按预期生成时，亦可据此定位原因。集成对 profile 的处理方式（列表汇总、改动生效、各字段的影响）见[设备 Profile 详细说明](device_profiles_in_detail_zh.md)；字段合法性以 profile 仓库的[产品 Profile 文件格式](https://github.com/espressif/esp-weaver-profiles/blob/master/docs/profile_format_zh.md)为准。
+本指南面向首次为自有产品编写 profile（即界面中的「产品配置文件」）的固件开发者。完成本指南的步骤后，将得到一份可直接使用的 profile；实体未按预期生成时，亦可据此定位原因。集成对 profile 的处理方式（列表汇总、改动生效、各字段的影响）见[设备 Profile 详细说明](device_profiles_in_detail_zh.md)；字段合法性以 profile 仓库的[产品 Profile 文件格式](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format_zh.md)为准。
 
 运行标准 RainMaker 固件、节点上只有一种标准设备类型的设备无需自行编写 profile，添加设备时选择乐鑫内置产品即可。以下三种情形需要编写自定义 profile：固件声明了非标准设备类型；在标准设备上增加了规范之外的参数，或修改了标准参数的名称；一个节点上有多种设备类型（内置产品每个只描述一种）。
 

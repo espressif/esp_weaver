@@ -8,7 +8,7 @@
 
 - [《开发产品 Profile：从固件到 Home Assistant》](developing_a_product_profile_zh.md)——编写第一份 profile 时阅读：固件侧核查清单、完整示例、编写步骤、联调与常见问题。
 - [《设备 Profile 详细说明》](device_profiles_in_detail_zh.md)——查阅某个字段的写法、改动如何生效、实体未出现时如何排查时阅读，尤其是其中的[字段参考](device_profiles_in_detail_zh.md#字段参考)。
-- [《产品 Profile 文件格式》](https://github.com/espressif/esp-weaver-profiles/blob/master/docs/profile_format_zh.md)——提交到公共仓库前阅读：顶级字段规范、ID 与显示名规则、索引与 CI 校验。
+- [《产品 Profile 文件格式》](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format_zh.md)——提交到公共仓库前阅读：顶级字段规范、ID 与显示名规则、索引与 CI 校验。
 
 设备接入 Home Assistant 的操作步骤见[《ESP-Weaver 用户指南：将 RainMaker 设备接入 Home Assistant》](esp_weaver_user_guide_zh.md)。
 
@@ -130,7 +130,7 @@ devices:
 
 1. **固件侧确定三处。** 调用 `esp_rmaker_node_add_model(node, "F1")` 设置明确的型号，确认每个设备的类型和每个参数的 `name`。不带 `model` TXT 记录的固件不在 mDNS 中广播型号，这类设备在添加向导中以 **Other device** 列出、不核对型号；带这条记录的固件，集成会按型号筛选和核对，所以面向量产的产品请明确设置型号。核对项的完整清单见开发指南的[固件侧核查清单](developing_a_product_profile_zh.md#固件侧核查清单)。
 2. **从内置 profile 复制。** 在 `custom_components/esp_weaver/device_profiles/espressif/classic/`（ESP RainMaker Neo 固件为 `espressif/neo/`）中找到对应设备类型的文件，复制 `devices:` 下的整个 `- type:` 块（节点上每种类型复制一块，整块保留），修改 `vendor`、`product`、`model` 和各 `label`，再按固件调整 `param`，按需增删实体。步骤与注意事项见开发指南的[编写步骤](developing_a_product_profile_zh.md#编写步骤)。
-3. **在 Home Assistant 中验证。** 把文件放到配置目录下的 `esp_weaver/` 文件夹，添加设备时选择该产品，然后打开集成的调试日志，在 **设置** → **系统** → **日志** 中查看是否有被跳过的实体和未声明的设备类型（profile 与设备上报不一致而未创建的实体，不打开调试日志也会记为错误）；不一致时在设备页下载诊断信息，其中 `profiles.reported` 是设备实际上报的设备类型与参数名，`profiles.skipped` 列出每个被跳过的实体和原因。联调顺序与常见问题见开发指南的[部署与联调](developing_a_product_profile_zh.md#部署与联调)。验证通过后，按 [`esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles) 仓库 README 的 [Submitting](https://github.com/espressif/esp-weaver-profiles/blob/master/README.md#submitting) 一节提交 PR，合并后所有用户都可以在产品列表中选择该产品。
+3. **在 Home Assistant 中验证。** 把文件放到配置目录下的 `esp_weaver/` 文件夹，添加设备时选择该产品，然后打开集成的调试日志，在 **设置** → **系统** → **日志** 中查看是否有被跳过的实体和未声明的设备类型（profile 与设备上报不一致而未创建的实体，不打开调试日志也会记为错误）；不一致时在设备页下载诊断信息，其中 `profiles.reported` 是设备实际上报的设备类型与参数名，`profiles.skipped` 列出每个被跳过的实体和原因。联调顺序与常见问题见开发指南的[部署与联调](developing_a_product_profile_zh.md#部署与联调)。验证通过后，按 [`esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles) 仓库 README 的 [Submitting](https://github.com/espressif/esp-weaver-profiles/blob/main/README.md#submitting) 一节提交 PR，合并后所有用户都可以在产品列表中选择该产品。
 
 ## ESP RainMaker Neo 固件
 
@@ -149,7 +149,7 @@ ESP-Weaver 核对的是设备运行时上报的 `config`，不是源码。固件
 
 - [《开发产品 Profile：从固件到 Home Assistant》](developing_a_product_profile_zh.md)——写第一份 profile 的完整指南
 - [《设备 Profile 详细说明》](device_profiles_in_detail_zh.md)——字段参考、改动生效方式与故障排查
-- [《产品 Profile 文件格式》](https://github.com/espressif/esp-weaver-profiles/blob/master/docs/profile_format_zh.md)与 [`esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles) 仓库 README——格式规范、目录布局、索引与 CI 校验
+- [《产品 Profile 文件格式》](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format_zh.md)与 [`esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles) 仓库 README——格式规范、目录布局、索引与 CI 校验
 - 标准设备与参数类型：[`esp_rmaker_standard_types.h`](https://github.com/espressif/esp-rainmaker/blob/master/components/esp_rainmaker/include/esp_rmaker_standard_types.h)、[`esp_rmaker_standard_params.h`](https://github.com/espressif/esp-rainmaker/blob/master/components/esp_rainmaker/include/esp_rmaker_standard_params.h)
 
 问题与反馈请提交到 [ESP-Weaver 问题反馈页面](https://github.com/espressif/esp_weaver/issues)。
