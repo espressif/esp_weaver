@@ -134,7 +134,7 @@ A device that runs standard RainMaker firmware and has only one standard device 
 
 ## ESP RainMaker Neo firmware
 
-The correspondence above holds for ESP RainMaker Neo firmware as well: it is still the three places, device type, parameter name, and model. The differences are as follows.
+The correspondence above holds for [ESP RainMaker Neo](https://github.com/espressif/esp-rainmaker-neo-firmware) firmware as well: it is still the three places, device type, parameter name, and model. The differences are as follows.
 
 - **The integration determines the SDK itself.** A Neo device advertises the mDNS service `_esp_rmaker_ctrl._tcp`; from this the integration knows it is a Neo device and reads `config` over Neo's local control protocol. There is no SDK to select in the add wizard.
 - **The parameter name to match is the `id`.** Neo's `config` identifies devices and parameters by `id` instead of `name`, and the integration uses the `id` as the `name` once it has read it. So in a profile, `param` is the parameter's `id`, and `devices[].name` is the device's `id`.
@@ -150,6 +150,7 @@ Further reading:
 - [Developing a product profile: from firmware to Home Assistant](developing_a_product_profile.md): the complete guide to writing a first profile
 - [Device profiles in detail](device_profiles_in_detail.md): field reference, how edits take effect, troubleshooting
 - [Product profile file format](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format.md) and the [`esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles) README: format rules, directory layout, index and CI validation
-- Standard device and parameter types: [`esp_rmaker_standard_types.h`](https://github.com/espressif/esp-rainmaker/blob/master/components/esp_rainmaker/include/esp_rmaker_standard_types.h), [`esp_rmaker_standard_params.h`](https://github.com/espressif/esp-rainmaker/blob/master/components/esp_rainmaker/include/esp_rmaker_standard_params.h)
+- Standard device and parameter types (ESP RainMaker): [`esp_rmaker_standard_types.h`](https://github.com/espressif/esp-rainmaker/blob/master/components/esp_rainmaker/include/esp_rmaker_standard_types.h), [`esp_rmaker_standard_params.h`](https://github.com/espressif/esp-rainmaker/blob/master/components/esp_rainmaker/include/esp_rmaker_standard_params.h)
+- Standard device and parameter types (ESP RainMaker Neo): [`esp_rmaker_standard_types.h`](https://github.com/espressif/esp-rainmaker-neo-firmware/blob/main/components/esp_rmaker_neo/include/esp_rmaker_standard_types.h), [`esp_rmaker_standard_params.h`](https://github.com/espressif/esp-rainmaker-neo-firmware/blob/main/components/esp_rmaker_neo/include/esp_rmaker_standard_params.h)
 
 Submit questions and feedback to the [ESP-Weaver issue tracker](https://github.com/espressif/esp_weaver/issues).

@@ -185,7 +185,7 @@ cd esp_weaver
 
 本地控制模式要求设备运行启用了本地控制的 ESP RainMaker 固件（`CONFIG_ESP_RMAKER_LOCAL_CTRL_AUTO_ENABLE`，RainMaker 中默认关闭；未启用该选项的固件不会广播本地控制）。[esp-rainmaker](https://github.com/espressif/esp-rainmaker) 的示例（包括 `led_light`）已在 `sdkconfig.defaults` 中启用该选项，且使用标准 RainMaker API（即[《开发产品 Profile：从固件到 Home Assistant》](docs/developing_a_product_profile_zh.md)中使用的 `esp_rmaker_*` 调用）编写。
 
-运行 ESP RainMaker Neo 固件的设备同样支持，前提是固件已启动 Neo 的本地控制服务；此时设备广播 `_esp_rmaker_ctrl._tcp`，添加步骤相同。下面几节介绍的是经典 ESP RainMaker 的示例。
+运行 [ESP RainMaker Neo](https://github.com/espressif/esp-rainmaker-neo-firmware) 固件的设备同样支持，前提是固件已启动 Neo 的本地控制服务；此时设备广播 `_esp_rmaker_ctrl._tcp`，添加步骤相同。下面几节介绍的是经典 ESP RainMaker 的示例。
 
 #### 支持的芯片（本地控制）
 
@@ -397,5 +397,7 @@ ESP RainMaker Apps），集成先重建会话再发送操作。见[已知限制]
 |------|------|
 | ESP-Weaver 固件示例 | [esp-rainmaker 的 `led_light`](https://github.com/espressif/esp-rainmaker/tree/master/examples/led_light) |
 | ESP RainMaker | [github.com/espressif/esp-rainmaker](https://github.com/espressif/esp-rainmaker) |
+| ESP RainMaker Neo | [github.com/espressif/esp-rainmaker-neo-firmware](https://github.com/espressif/esp-rainmaker-neo-firmware) |
+| ESP-Weaver Profiles | [github.com/espressif/esp-weaver-profiles](https://github.com/espressif/esp-weaver-profiles) |
 | ESP Local Control | [ESP-IDF 编程指南](https://docs.espressif.com/projects/esp-idf/zh_CN/latest/esp32/api-reference/protocols/esp_local_ctrl.html) |
 | Home Assistant 开发 | [developers.home-assistant.io](https://developers.home-assistant.io/) |

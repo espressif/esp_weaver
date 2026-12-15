@@ -404,13 +404,16 @@ After the `led_light` example works, you can continue with the following:
   ```
 
   Firmware without the `model` TXT record needs no change; the device is listed as Other device. See [Setting the Model](../README.md#setting-the-model) in the README.
-- **Add an ESP RainMaker Neo device.** Once the firmware has started Neo's local control service, the device advertises `_esp_rmaker_ctrl._tcp` (use this service name in the mDNS query above), and it is added in the same steps as in this guide. ESP-Weaver distinguishes the two kinds of firmware by the service the device advertises and uses the matching set of built-in products; no additional selection is needed in the wizard. Two things differ once the device is added: the reset button on the device page is "Network Reset" instead of "Wi-Fi Reset", and with firmware configured for Security 1 without a PoP the wizard skips the PoP page.
+- **Add an ESP RainMaker Neo device.** Once the [ESP RainMaker Neo](https://github.com/espressif/esp-rainmaker-neo-firmware) firmware has started Neo's local control service, the device advertises `_esp_rmaker_ctrl._tcp` (use this service name in the mDNS query above), and it is added in the same steps as in this guide. ESP-Weaver distinguishes the two kinds of firmware by the service the device advertises and uses the matching set of built-in products; no additional selection is needed in the wizard. Two things differ once the device is added: the reset button on the device page is "Network Reset" instead of "Wi-Fi Reset", and with firmware configured for Security 1 without a PoP the wizard skips the PoP page.
 - **Write a product profile for your own product.** For how the firmware, the node configuration, and the product profile correspond, see [ESP-Weaver: Product Profile and Firmware Mapping](esp_weaver_product_profile_and_firmware_mapping.md); for writing one from scratch, see [Developing a product profile: from firmware to Home Assistant](developing_a_product_profile.md).
 - **Learn the details of product profiles.** How the product list is assembled, how an edit takes effect and what each field means are covered in [Device profiles in detail](device_profiles_in_detail.md).
 
 ## Resources
 
-- [ESP-Weaver GitHub repository](https://github.com/espressif/esp_weaver)
+- [ESP-Weaver repository](https://github.com/espressif/esp_weaver)
 - [ESP-Weaver README](../README.md)
+- [ESP-Weaver product profile repository](https://github.com/espressif/esp-weaver-profiles)
+- [ESP RainMaker firmware repository](https://github.com/espressif/esp-rainmaker)
+- [ESP RainMaker Neo firmware repository](https://github.com/espressif/esp-rainmaker-neo-firmware)
 - [ESP RainMaker Evaluation Hub: Light (led_light) example](https://evaluation.rainmaker.espressif.com/en/specs?id=RainMaker_led_light)
 - [Issue tracker](https://github.com/espressif/esp_weaver/issues)
