@@ -406,13 +406,16 @@ data:
   ```
 
   固件不带 `model` TXT 记录时不需要改动，设备以 Other device 列出。详见 README 的[设置型号](../README_zh.md#设置型号)。
-- **接入 ESP RainMaker Neo 设备。** 固件启动 Neo 的本地控制服务后，设备广播 `_esp_rmaker_ctrl._tcp`（使用前文的 mDNS 查询命令时改用这个服务名），添加步骤与本文相同。ESP-Weaver 根据设备广播的服务自动区分两种固件，并使用内置产品中对应的一套配置，向导中不需要额外选择。接入后的差别有两处：设备页上的重置按钮是「网络重置」而不是「Wi-Fi 重置」；固件配置为 Security 1 且不需要 PoP 时，向导会跳过输入 PoP 的一页。
+- **接入 ESP RainMaker Neo 设备。** [ESP RainMaker Neo](https://github.com/espressif/esp-rainmaker-neo-firmware) 固件启动 Neo 的本地控制服务后，设备广播 `_esp_rmaker_ctrl._tcp`（使用前文的 mDNS 查询命令时改用这个服务名），添加步骤与本文相同。ESP-Weaver 根据设备广播的服务自动区分两种固件，并使用内置产品中对应的一套配置，向导中不需要额外选择。接入后的差别有两处：设备页上的重置按钮是「网络重置」而不是「Wi-Fi 重置」；固件配置为 Security 1 且不需要 PoP 时，向导会跳过输入 PoP 的一页。
 - **为自己的产品编写产品配置。** 固件、节点配置与产品配置的对应关系见[ESP-Weaver：产品 Profile 与固件映射](esp_weaver_product_profile_and_firmware_mapping_zh.md)；从零编写的步骤见[开发产品 Profile：从固件到 Home Assistant](developing_a_product_profile_zh.md)。
 - **了解产品配置的全部细节。** 产品列表如何汇总、修改后如何生效、各字段的含义见[设备 Profile 详细说明](device_profiles_in_detail_zh.md)。
 
 ## 相关资源
 
-- [ESP-Weaver GitHub 仓库](https://github.com/espressif/esp_weaver)
+- [ESP-Weaver 仓库](https://github.com/espressif/esp_weaver)
 - [ESP-Weaver 使用说明（README）](../README_zh.md)
+- [ESP-Weaver 产品 Profile 仓库](https://github.com/espressif/esp-weaver-profiles)
+- [ESP RainMaker 固件仓库](https://github.com/espressif/esp-rainmaker)
+- [ESP RainMaker Neo 固件仓库](https://github.com/espressif/esp-rainmaker-neo-firmware)
 - [ESP RainMaker 评估中心：灯（led_light）示例](https://evaluation.rainmaker.espressif.com/zh/specs?id=RainMaker_led_light)
 - [问题反馈](https://github.com/espressif/esp_weaver/issues)

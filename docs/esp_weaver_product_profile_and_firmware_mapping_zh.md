@@ -134,7 +134,7 @@ devices:
 
 ## ESP RainMaker Neo 固件
 
-上面的对应关系对 ESP RainMaker Neo 固件同样成立：仍然是设备类型、参数名、型号三处。不同之处如下。
+上面的对应关系对 [ESP RainMaker Neo](https://github.com/espressif/esp-rainmaker-neo-firmware) 固件同样成立：仍然是设备类型、参数名、型号三处。不同之处如下。
 
 - **SDK 由集成自行判断。** Neo 设备广播的 mDNS 服务是 `_esp_rmaker_ctrl._tcp`，集成据此得知它是 Neo 设备，并按 Neo 的本地控制协议读取 `config`。添加向导中不需要选择 SDK。
 - **参数名匹配的是 `id`。** Neo 的 `config` 用 `id` 而不是 `name` 标识设备和参数，集成读取后把 `id` 当作 `name` 使用。因此 profile 中的 `param` 填参数的 `id`，`devices[].name` 填设备的 `id`。
@@ -150,6 +150,7 @@ ESP-Weaver 核对的是设备运行时上报的 `config`，不是源码。固件
 - [《开发产品 Profile：从固件到 Home Assistant》](developing_a_product_profile_zh.md)——写第一份 profile 的完整指南
 - [《设备 Profile 详细说明》](device_profiles_in_detail_zh.md)——字段参考、改动生效方式与故障排查
 - [《产品 Profile 文件格式》](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format_zh.md)与 [`esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles) 仓库 README——格式规范、目录布局、索引与 CI 校验
-- 标准设备与参数类型：[`esp_rmaker_standard_types.h`](https://github.com/espressif/esp-rainmaker/blob/master/components/esp_rainmaker/include/esp_rmaker_standard_types.h)、[`esp_rmaker_standard_params.h`](https://github.com/espressif/esp-rainmaker/blob/master/components/esp_rainmaker/include/esp_rmaker_standard_params.h)
+- 标准设备与参数类型（ESP RainMaker）：[`esp_rmaker_standard_types.h`](https://github.com/espressif/esp-rainmaker/blob/master/components/esp_rainmaker/include/esp_rmaker_standard_types.h)、[`esp_rmaker_standard_params.h`](https://github.com/espressif/esp-rainmaker/blob/master/components/esp_rainmaker/include/esp_rmaker_standard_params.h)
+- 标准设备与参数类型（ESP RainMaker Neo）：[`esp_rmaker_standard_types.h`](https://github.com/espressif/esp-rainmaker-neo-firmware/blob/main/components/esp_rmaker_neo/include/esp_rmaker_standard_types.h)、[`esp_rmaker_standard_params.h`](https://github.com/espressif/esp-rainmaker-neo-firmware/blob/main/components/esp_rmaker_neo/include/esp_rmaker_standard_params.h)
 
 问题与反馈请提交到 [ESP-Weaver 问题反馈页面](https://github.com/espressif/esp_weaver/issues)。

@@ -196,7 +196,7 @@ Profiles you placed in `<config>/esp_weaver/` are not removed; delete that direc
 
 Local control mode requires devices to run ESP RainMaker firmware with local control enabled (`CONFIG_ESP_RMAKER_LOCAL_CTRL_AUTO_ENABLE`, which is disabled in RainMaker by default; firmware without it does not advertise local control). The [esp-rainmaker](https://github.com/espressif/esp-rainmaker) examples, including `led_light`, already enable it in their `sdkconfig.defaults`, and are written with the standard RainMaker APIs (the `esp_rmaker_*` calls used in [Developing a product profile](docs/developing_a_product_profile.md)).
 
-A device running ESP RainMaker Neo firmware is supported as well, once its firmware has started Neo's local control service; it then advertises `_esp_rmaker_ctrl._tcp` and is added through the same steps. The sections below describe the classic ESP RainMaker examples.
+A device running [ESP RainMaker Neo](https://github.com/espressif/esp-rainmaker-neo-firmware) firmware is supported as well, once its firmware has started Neo's local control service; it then advertises `_esp_rmaker_ctrl._tcp` and is added through the same steps. The sections below describe the classic ESP RainMaker examples.
 
 #### Supported Targets (Local Control)
 
@@ -552,5 +552,7 @@ This integration follows a layered architecture adhering to the single responsib
 |----------|------|
 | ESP-Weaver firmware example | [esp-rainmaker `led_light`](https://github.com/espressif/esp-rainmaker/tree/master/examples/led_light) |
 | ESP RainMaker | [github.com/espressif/esp-rainmaker](https://github.com/espressif/esp-rainmaker) |
+| ESP RainMaker Neo | [github.com/espressif/esp-rainmaker-neo-firmware](https://github.com/espressif/esp-rainmaker-neo-firmware) |
+| ESP-Weaver Profiles | [github.com/espressif/esp-weaver-profiles](https://github.com/espressif/esp-weaver-profiles) |
 | ESP Local Control | [ESP-IDF Programming Guide](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/protocols/esp_local_ctrl.html) |
 | Home Assistant Dev | [developers.home-assistant.io](https://developers.home-assistant.io/) |
