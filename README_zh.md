@@ -4,7 +4,8 @@
 
 ESP-Weaver 是面向 Home Assistant 的集成组件，用于在 Home Assistant 中控制和管理基于乐鑫（Espressif）ESP32、ESP32-S3、ESP32-C 系列芯片的 IoT 智能设备。设备通过 ESP 本地控制协议在局域网内直接接入。
 
-> [!NOTE]「Weaver」取自织巢鸟——一种能将零散草叶编织成精密巢穴的鸟类。ESP-Weaver 的设计理念与此相似：将网络中分散的 ESP 设备整合为一体，在 Home Assistant 中构建紧密互联的智能家居系统。
+> [!NOTE]
+> 「Weaver」取自织巢鸟——一种能将零散草叶编织成精密巢穴的鸟类。ESP-Weaver 的设计理念与此相似：将网络中分散的 ESP 设备整合为一体，在 Home Assistant 中构建紧密互联的智能家居系统。
 
 ## 目录
 
@@ -34,7 +35,7 @@ ESP-Weaver 是面向 Home Assistant 的集成组件，用于在 Home Assistant �
 - **实体支持**：覆盖 25 个 Home Assistant 平台，从灯与传感器到扫地机与报警面板
 
 > [!NOTE]
-> 本版本仅开放**本地控制**。仓库中仍保留 RainMaker 云端控制相关代码，但界面中不提供该选项（`CLOUD_CONTROL_ENABLED` 已关闭）。
+> ESP-Weaver 仅支持**本地控制**：设备经局域网连接，固件须带本地控制。
 
 ### 支持的实体类型
 
@@ -72,12 +73,16 @@ ESP-Weaver 是面向 Home Assistant 的集成组件，用于在 Home Assistant �
 ## 安装
 
 > **环境要求**：
-> - Home Assistant ≥ 2025.12.5（指核心版本；OS、Supervised、Container、Core 各安装方式均可）
-> - Python ≥ 3.13.2
+> - Home Assistant ≥ 2026.11.0（指核心版本；OS、Supervised、Container、Core 各安装方式均可）
+> - Python ≥ 3.14.2
 
-Home Assistant 2026.11 及以上版本自带 Marketplace，通过它安装最为简便（方式一）。较早的版本请使用 HACS（方式二）。
+通过 Home Assistant 自带的 Marketplace 安装最为简便（方式一）。低于 2026.11.0 的 Home Assistant 由 ESP-Weaver 0.0.3 支持，之后的版本不再支持。
 
-### 方式一：Marketplace（Home Assistant 2026.11 及以上）
+### 方式一：Marketplace
+
+[![在你的 Home Assistant 实例中打开 Marketplace 中的该存储库](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=espressif&repository=esp_weaver&category=integration)
+
+或手动添加：
 
 1. 进入 **设置** → **Marketplace**。首次打开时勾选 **I understand the risks and agree**，点击 **继续**
 2. 点击 **从链接添加**，在 **GitHub 链接** 中填入 `https://github.com/espressif/esp_weaver`，点击 **添加**
@@ -225,7 +230,7 @@ cd esp-rainmaker/examples/led_light
   esp_rmaker_node_add_model(node, "*");
   ```
 
-- **不带 `model` TXT 记录的固件**不广播型号，无需改动，列为 `Other device-<n>`。
+- **不带 `model` TXT 记录的固件**不广播型号，无需改动，列为 `其他设备-<n>`。
 
 您自己的产品应设置自己的型号，并提供对应的 profile，见[《开发产品 Profile：从固件到 Home Assistant》](docs/developing_a_product_profile_zh.md)。
 
@@ -246,13 +251,13 @@ cd esp-rainmaker/examples/led_light
 1. 集成通过 mDNS 自动发现局域网内的 ESP 设备
 2. 从列表中选择目标设备。广播的型号与上一步所选产品一致的设备，每行形如
    `<产品>-<型号>-<n>`；没有广播型号的固件（不带 `model` TXT 记录的
-   ESP RainMaker 或 ESP RainMaker Neo 固件）排在其后，显示为 `Other device-<n>`。列表不显示设备所用的 SDK；集成根据设备广播的 mDNS 服务自行判断，并用所选产品中对应该 SDK 的 profile
+   ESP RainMaker 或 ESP RainMaker Neo 固件）排在其后，显示为 `其他设备-<n>`。列表不显示设备所用的 SDK；集成根据设备广播的 mDNS 服务自行判断，并用所选产品中对应该 SDK 的 profile
    与设备核对。设备由哪些设备类型组成，连接后逐个实体核对
 3. 若设备要求 PoP（带 PoP 的 Sec1，或 Sec2），输入设备的 PoP。PoP 可在 ESP RainMaker Apps 的节点详情页查看。不需要 PoP 的设备会跳过这一步
 
 ### 选择产品
 
-连接设备之前，流程将先要求选择该设备的**产品**，分两步进行：先选择厂商，再选择该厂商的产品。找到的每一份文件都列出，不预选任何一项；同一产品内容完全相同的几份副本合并为一行，内容不同的版本各列一行，并标明来源（「内置」「自定义文件」「已保存」「在线」）。列表如何汇总和标注，见指南的[添加设备时选择](docs/device_profiles_in_detail_zh.md#添加设备时选择)。
+连接设备之前，流程将先要求选择该设备的**产品**，分两步进行：先选择厂商，再选择该厂商的产品。找到的每一份文件都列出，不预选任何一项；同一产品内容完全相同的几份副本合并为一行，内容不同的版本各列一行，并标明来源（「内置」「自定义文件」「已保存」）。列表如何汇总和标注，见指南的[添加设备时选择](docs/device_profiles_in_detail_zh.md#添加设备时选择)。
 
 设备连接后即绑定到所选产品。所选产品将为该设备创建多少个实体、哪些实体不会被创建、该产品未声明的设备类型，在打开调试日志后写入日志（见[故障排查](#故障排查)中的「详细日志」）。若设备在握手之后、这一步之前停止响应，流程结束并说明原因，不添加设备；设备在线后重新添加即可。
 
@@ -264,15 +269,14 @@ cd esp-rainmaker/examples/led_light
 
 一份 profile 就是一个**产品**：一个 YAML 文件，在 `vendor` 与 `product` 之下声明该产品上报的全部设备类型。每台设备只绑定一个产品：连接前先选厂商、再选产品，连接后与设备核对，随后按该文件和内置的十个 RainMaker 公共服务解析。文件之间不合并、不覆盖、不回退：以用户所选的产品为准。
 
-列表由四个来源汇总而成：您的文件夹（`<配置目录>/esp_weaver/`）、内置文件、此前绑定时留存的缓存，以及 profile 仓库（[`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles)）。一台设备属于哪个产品由它的 `model` 判定；设备上报的设备类型随后逐个实体解析，产品声明了而设备没有上报的类型不会创建任何实体。列表如何汇总、标注和判定，见指南的[添加设备时选择](docs/device_profiles_in_detail_zh.md#添加设备时选择)。
+列表由三个来源汇总而成：您的文件夹（`<配置目录>/esp_weaver/`）、内置文件（来自 `esp-weaver-profiles` PyPI 包）以及此前绑定时留存的缓存。一台设备属于哪个产品由它的 `model` 判定；设备上报的设备类型随后逐个实体解析，产品声明了而设备没有上报的类型不会创建任何实体。列表如何汇总、标注和判定，见指南的[添加设备时选择](docs/device_profiles_in_detail_zh.md#添加设备时选择)。
 
 ### 内置产品
 
-乐鑫在 `device_profiles/espressif/classic/` 下内置了 35 份文件，每种有实际用途的已知设备类型一份、文件名即类型名（19 种 RainMaker 标准设备类型和 16 种扩展类型）。这 35 份用于 ESP RainMaker 设备。同样的 35 种类型在
-`device_profiles/espressif/neo/` 下另有一套，用于 ESP RainMaker Neo 设备（两种 SDK 对部分参数的上报不同），文件名和产品 ID 与前一套相同，仅以目录区分。产品列表中每种类型只有一行：集成根据设备广播的 mDNS
-服务判断设备所用的 SDK，并使用所选设备对应 SDK 的文件。`esp.device.other` 与 `esp.device.thread-br` 没有实体映射，因此不提供；使用前者的真实产品需要自己的 profile。每份内置文件只声明一种类型，因此有多种类型的节点（例如 esp-rainmaker 的 `multi_device` 示例）需要一份同时声明这几种类型的 profile，内置文件中不提供此类组合文件，须将对应类型的定义块合并至一份自定义 profile（见下文）。按设备类型复制定义块的方法见[开发指南](docs/developing_a_product_profile_zh.md#编写步骤)。
+乐鑫内置了 35 份用于 ESP RainMaker 设备的文件，每种有实际用途的已知设备类型一份、文件名即类型名（19 种 RainMaker 标准设备类型和 16 种扩展类型）。同样的 35 种类型另有一套，用于 ESP RainMaker Neo 设备（两种 SDK 对部分参数的上报不同），文件名和产品 ID 与前一套相同，仅以目录区分。产品列表中每种类型只有一行：集成根据设备广播的 mDNS
+服务判断设备所用的 SDK，并使用所选设备对应 SDK 的文件。这些文件以 `esp-weaver-profiles` 包的形式随集成安装，内容可在 profile 仓库的 [`vendors/espressif/`](https://github.com/espressif/esp-weaver-profiles/tree/main/vendors/espressif) 下查看（`classic/` 与 `neo/` 两个目录）。`esp.device.other` 与 `esp.device.thread-br` 没有实体映射，因此不提供；使用前者的真实产品需要自己的 profile。每份内置文件只声明一种类型，因此有多种类型的节点（例如 esp-rainmaker 的 `multi_device` 示例）需要一份同时声明这几种类型的 profile，内置文件中不提供此类组合文件，须将对应类型的定义块合并至一份自定义 profile（见下文）。按设备类型复制定义块的方法见[开发指南](docs/developing_a_product_profile_zh.md#编写步骤)。
 
-此外还内置一份 `device_profiles/service_layer.yaml`，与 `espressif/` 目录并列。它是服务层：RainMaker 标准服务（时区、重启、恢复出厂等）的映射，两种 SDK 的所有产品共用。它不是产品，不出现在产品列表中；产品 profile 不必声明这些服务。
+此外还内置一份 `service_layer.yaml`，不在产品文件之中，由集成所依赖的 `aioespweaver` 库提供。它是服务层：RainMaker 标准服务（时区、重启、恢复出厂等）的映射，两种 SDK 的所有产品共用。它不是产品，不出现在产品列表中；产品 profile 不必声明这些服务。
 
 例外是 `date`、`time`、`datetime`：三者并非设备类型，而是由参数结构决定的实体——某个字符串参数承载的内容是日期时，该参数即对应 date 实体——需由固件开发者在 profile 中指定参数。
 
@@ -288,14 +292,13 @@ cd esp-rainmaker/examples/led_light
 - **一份产品 profile 须声明该节点的全部设备类型**，不会从其他文件补全。
 - `key` 一经使用不应修改，否则实体被替换、历史数据丢失。
 
-文件顶部还需添加 `vendor`、`product`、`model`，以及显示名 `vendor_label`、`product_label` 和它们的多语言译名 `vendor_labels`、`product_labels`。该目录位于集成目录之外，升级 ESP-Weaver 不会覆盖；放在 `custom_components/esp_weaver/device_profiles/`
-下的文件同样会被列出，但会在升级时丢失，「修复」中会给出提示。放入文件有三种方式：经
+文件顶部还需添加 `vendor`、`product`、`model`，以及显示名 `vendor_label`、`product_label` 和它们的多语言译名 `vendor_labels`、`product_labels`。该目录位于集成目录之外，升级 ESP-Weaver 不会覆盖。放入文件有三种方式：经
 Samba、SSH 或文件编辑器应用复制；在**添加集成** → **ESP-Weaver** 第一步上传；或向
 `esp_weaver.reload` 传入 `url`，由集成下载。
 
 ### 更新
 
-添加设备时，集成会保存一份所选产品的文件内容，设备此后一直按这份内容工作。因此，编辑文件或仓库发布新版本，都不会自动改变已添加的设备。当某个产品的当前内容与绑定它的设备不一致时，「修复」中出现一条更新提示，确认后对该产品的全部设备一起应用；单台设备改用其他产品时，在其**配置**对话框中操作。`esp_weaver.reload` 重新读取目录、刷新仓库副本与上述提示、重载全部设备；该动作仅管理员可用。修改后如何生效及常见易错点，见指南的[修改后如何生效](docs/device_profiles_in_detail_zh.md#修改后如何生效)。
+添加设备时，集成会保存一份所选产品的文件内容，设备此后一直按这份内容工作。因此，编辑文件或升级 `esp-weaver-profiles` 包，都不会自动改变已添加的设备。当某个产品的当前内容与绑定它的设备不一致时，「修复」中出现一条更新提示，确认后对该产品的全部设备一起应用；单台设备改用其他产品时，在其**配置**对话框中操作。`esp_weaver.reload` 重新读取目录、刷新上述提示并重载全部设备；该动作仅管理员可用。修改后如何生效及常见易错点，见指南的[修改后如何生效](docs/device_profiles_in_detail_zh.md#修改后如何生效)。
 
 加载失败的 profile 在「修复」中报告，而不会导致设置失败；绑定到它的设备保留绑定时的内容。
 
@@ -314,7 +317,7 @@ profile 各部分分别对应固件中的哪些代码。
 - **只有固件上报的参数才存在。** 设备没有上报参数的实体不会创建；打开调试日志后，添加设备时日志会列出它们。
 - **状态通过轮询获取，而非推送。** 两种本地控制协议都不会将状态变化通知 Home Assistant。从 Home Assistant 发出的操作立即下发；在 ESP RainMaker Apps 或设备上所做的更改要到下一次轮询才能看到，最长约一分钟。编写依赖设备状态的自动化时需要考虑这一延迟。
 - **一台设备一个本地控制会话。** 设备同一时刻只保留一个会话。ESP RainMaker Apps 在局域网内控制设备时会占用这个会话，Home Assistant 在下一次操作或轮询时重新建立。期间实体保持可用，操作仍会送达，只是比平时晚 1～2 秒。
-- **本版本不提供云端控制。** RainMaker 代码保留在仓库中，但不在界面中提供，设备只经局域网控制，固件须启用本地控制。
+- **仅支持本地控制。** 设备只经局域网控制，固件须启用本地控制；不提供云端控制。
 - **不提供固件更新与 RainMaker 场景。** 设备页会显示当前运行的固件版本，但安装固件以及存储在设备上的场景仍由 ESP RainMaker Apps 负责；场景请使用 Home Assistant 自带的场景。
 
 ## 故障排查
@@ -332,23 +335,25 @@ Assistant 在同一网段（或网段间转发了 mDNS）。设备启动后等�
 
 **设备在连接设置期间没有响应** 或 **未提供完成添加所需的信息。** 已发现设备，但设备没有及时响应。此时不会添加任何设备；请等待数秒后重新添加。
 
+**设备显示「正在重试设置」。** Home Assistant 启动或重新加载该设备时，设备没有响应。Home Assistant 会以递增间隔自动重试（最长间隔十分钟），设备响应后实体即恢复。设备重新上电后不必等到下一次重试：它通过 mDNS 广播自身时就会立即完成设置。期间 IP 地址变化时，新地址从 mDNS 获取。
+
 **设备工作过一段时间后变为不可用。** 集成每 60 秒轮询一次，所以设备断电或断开
 Wi-Fi 后，要到下一次轮询或操作时才被发现，最长约一分钟。此后实体再保持可用 5 秒（只需重建会话的情况在这段时间内就能恢复），仍无法连接时才显示为不可用。集成随后持续重连：先立即重连一次，再间隔 1、2、4、8、16、30 秒重试，此后每次轮询再重复一轮。设备重新接入网络时会通过 mDNS 广播自身，集成收到后立即重连，通常数秒内恢复；IP 地址变化时，新地址从 mDNS 获取。长期不可用的设备通常已离线，或重启后本地控制没有运行。
 
 **操作 1～2 秒后才生效，或状态短暂跳变一次。** 会话此前被占用（通常是同一局域网内的
 ESP RainMaker Apps），集成先重建会话再发送操作。见[已知限制](#已知限制)。
 
-**设置失败，或设备没有任何实体。** 「设置失败」表示设备绑定的产品内容已不在存储中，或设备没有绑定；集成页面会显示原因，解决办法是删除设备后重新添加。设备没有实体，是因为它上报的设备类型在所绑定的产品中没有声明；日志中含 `no profile declares` 的一行会指出是哪个类型。两种情况在 profile 指南的[按现象定位问题](docs/device_profiles_in_detail_zh.md#故障排查)一节有详细说明。
+**设置失败，或设备没有任何实体。** 「设置失败」表示设备绑定的产品内容已不在存储中，或设备没有绑定；集成页面会显示原因，解决办法是删除设备后重新添加。设备没有实体，是因为它上报的设备类型在所绑定的产品中没有声明；日志中含 `no profile declares` 的一行会指出是哪个类型。两种情况在 profile 指南的[故障排查](docs/device_profiles_in_detail_zh.md#故障排查)一节有详细说明。
 
 **写入被拒绝或失败。** 错误信息会区分是设备拒绝了该值（参数在固件中只读，或数值超出范围）还是设备不可达。两种情况下都会立即读回设备的实际状态。设备不可达时，集成按上文所述重连；连接中断 5 秒后仍无法连接，实体才显示为不可用。
 
-**详细日志。** 如需打开调试日志，请进入 **设置** → **工具** → **动作**，调用 `logger.set_level` 并填入
-`custom_components.esp_weaver: debug`，立即生效；写入 `configuration.yaml` 的
+**详细日志。** 如需打开调试日志，可在 ESP-Weaver 集成页面（**设置** → **设备与服务** → **ESP-Weaver**）点击 **启用调试日志**，或进入 **设置** → **工具** → **动作**，调用 `logger.set_level` 并同时填入
+`custom_components.esp_weaver: debug` 与 `aioespweaver: debug`，立即生效；写入 `configuration.yaml` 的
 `logger:` 段则永久生效。设备页面的诊断下载（**⋮** → **下载诊断信息**）包含节点上报的结构和所绑定的 profile，报告问题时请附上该文件。
 
 ## 架构设计
 
-本集成采用分层架构，遵循单一职责原则：
+本集成采用分层架构，遵循单一职责原则。Coordinator 以下的各层由不依赖 Home Assistant 的 [`aioespweaver`](https://pypi.org/project/aioespweaver/) 库实现，由集成声明依赖并由 Home Assistant 自动安装：
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -359,15 +364,15 @@ ESP RainMaker Apps），集成先重建会话再发送操作。见[已知限制]
 │  coordinator.py (ESPDataUpdateCoordinator)                  │
 │  └── 数据更新、可用性检查、重连逻辑                          │
 ├─────────────────────────────────────────────────────────────┤
-│  iot/client/device_api.py (ESPWeaverApi)                    │
+│  aioespweaver.client.device_api (ESPWeaverApi)              │
 │  └── 主 API 协调器，委托到各管理器                           │
 ├─────────────────────────────────────────────────────────────┤
-│  iot/client/client.py (ESPLocalCtrlClient)                  │
+│  aioespweaver.client.client (ESPLocalCtrlClient)            │
 │  └── ESP Local Control 协议                                 │
-│  iot/client/neo_client.py (RMakerNeoClient)                 │
+│  aioespweaver.client.neo_client (RMakerNeoClient)           │
 │  └── ESP RainMaker Neo 本地控制协议                         │
 ├─────────────────────────────────────────────────────────────┤
-│  iot/managers/ (管理器类)                                   │
+│  aioespweaver.managers (管理器类)                           │
 │  ├── DeviceRegistry      - 设备状态注册表                    │
 │  ├── AvailabilityManager - 可用性检测                        │
 │  ├── ConnectionManager   - 连接生命周期                      │
@@ -382,13 +387,13 @@ ESP RainMaker Apps），集成先重建会话再发送操作。见[已知限制]
 |------|------|------|
 | **Coordinator** | `coordinator.py` | 数据轮询、可用性检查、连接监控 |
 | **Entity Base** | `entity.py` | 实体基类；可用性跟随 Coordinator |
-| **ESPWeaverApi** | `iot/client/device_api.py` | 顶层 API 协调器 |
-| **DeviceRegistry** | `iot/managers/device_registry.py` | 集中管理设备状态 |
-| **ConnectionManager** | `iot/managers/connection_manager.py` | 连接建立、重连逻辑 |
-| **PropertyManager** | `iot/managers/property_manager.py` | 属性操作、事件分发 |
-| **DeviceDiscoveryManager** | `iot/managers/entity_discovery.py` | 配置解析、实体发现 |
-| **ESPLocalCtrlClient** | `iot/client/client.py` | 协议层本地设备通信 |
-| **RMakerNeoClient** | `iot/client/neo_client.py` | ESP RainMaker Neo 设备的协议层通信：使用其专用端点，逐个请求读写 |
+| **ESPWeaverApi** | `aioespweaver.client.device_api` | 顶层 API 协调器 |
+| **DeviceRegistry** | `aioespweaver.managers.device_registry` | 集中管理设备状态 |
+| **ConnectionManager** | `aioespweaver.managers.connection_manager` | 连接建立、重连逻辑 |
+| **PropertyManager** | `aioespweaver.managers.property_manager` | 属性操作、事件分发 |
+| **DeviceDiscoveryManager** | `aioespweaver.managers.entity_discovery` | 配置解析、实体发现 |
+| **ESPLocalCtrlClient** | `aioespweaver.client.client` | 协议层本地设备通信 |
+| **RMakerNeoClient** | `aioespweaver.client.neo_client` | ESP RainMaker Neo 设备的协议层通信：使用其专用端点，逐个请求读写 |
 
 
 ## 参考文档

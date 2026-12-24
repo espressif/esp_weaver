@@ -1,40 +1,39 @@
-# Python version requirement: >= 3.13.2
-# This matches Home Assistant 2025.12.5+ requirement
-# Please ensure your virtual environment uses Python 3.13.2+
+# Python version requirement: >= 3.14.2
+# This matches Home Assistant 2026.11.0+ requirement
+# Please ensure your virtual environment uses Python 3.14.2+
 
 # ============================================================
-# Core test framework - manages ALL test dependencies including:
-# homeassistant, pytest, pytest-asyncio, pytest-cov, freezegun,
-# aiohttp, syrupy, and many other test utilities
+# Core test framework - manages the test dependencies including:
+# homeassistant, pytest, pytest-asyncio, freezegun, aiohttp, syrupy
 # ============================================================
-# pytest-homeassistant-custom-component pins the homeassistant version it
-# tests against, and a new release follows every Home Assistant release. It is
-# pinned here so that a Home Assistant release does not change what CI tests
-# overnight; bumping it is a deliberate change, made with the test run that
-# proves the new version. 0.13.316 is Home Assistant 2026.2.3, the last
-# release for Python 3.13. CI also runs the suite against the oldest release
-# the integration supports (hacs.json), installing the plugin version for it
-# in place of this one; see the "minimum" job in the CI files.
-#
-# From Home Assistant 2026.11 the same fixtures ship as ``pytest-homeassistant``
-# (version equals the HA release, e.g. 2026.11.2). ``tests/conftest.py`` maps
-# that package onto the old import name, so the suite runs against either.
-# To run on 2026.11 locally (Python 3.14):
-#   pip install pytest-homeassistant==2026.11.2
-pytest-homeassistant-custom-component==0.13.316
+# pytest-homeassistant is Home Assistant's own test package. Each release
+# pins the homeassistant release of the same number, so it is pinned here: a
+# Home Assistant release does not change what CI tests overnight, and bumping
+# it is a deliberate change, made with the test run that proves the new
+# version. CI also runs the suite against the oldest release the integration
+# supports (hacs.json), installing the package version for it in place of
+# this one; see the "minimum" job in the CI files.
+pytest-homeassistant==2026.11.2
+# home-assistant-bluetooth 2.0.0 leaves habluetooth uncapped (>=4.0), while
+# habluetooth 10.0.0 dropped habluetooth.util.recover_adapter which
+# pytest-homeassistant's mock_bluetooth_adapters fixture patches.
+habluetooth<10
+
+# Not a dependency of pytest-homeassistant; CI measures coverage.
+pytest-cov==7.1.0
 
 # ============================================================
-# ESP-Weaver specific dependencies (NOT in pytest-homeassistant-custom-component)
+# What the integration itself requires: the same releases, at the same
+# versions, as "requirements" in manifest.json (tests/test_requirements.py
+# holds the two together).
 # ============================================================
-# Protocol buffers (required by esp_iot)
-# Note: Must match the version used to generate *_pb2.py files
-protobuf>=6.31.0
-
-# Cloud control is not supported in this release; the tests mock the
-# esp-rainmaker-cli subprocess, so neither the CLI nor its extras are needed.
+# The device session layer and the profile logic.
+aioespweaver==0.0.1
+# The built-in product profiles, as files.
+esp-weaver-profiles==0.0.1
 
 # Linting tools (the only place these versions are pinned; CI installs this file)
-ruff==0.14.11
+ruff==0.17.4
 mypy==1.19.1
 pylint==4.0.8
 codespell==2.3.0

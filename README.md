@@ -35,8 +35,8 @@ ESP-Weaver is a Home Assistant integration for controlling and managing IoT devi
 - **Entity Support**: 25 Home Assistant platforms, from lights and sensors to vacuums and alarm panels
 
 > [!NOTE]
-> This release is **local control only**. RainMaker cloud control code remains in
-> the repository but is not offered in the UI (`CLOUD_CONTROL_ENABLED` is disabled).
+> ESP-Weaver is **local control only**: a device is reached over the local
+> network and needs firmware with local control.
 
 ### Supported Entity Types
 
@@ -76,13 +76,18 @@ profile in `<config>/esp_weaver/` or in the profile repository.
 ## Installation
 
 > **Requirements**:
-> - Home Assistant ≥ 2025.12.5 (the core version; any installation method - OS, Supervised, Container or Core)
-> - Python ≥ 3.13.2
+> - Home Assistant ≥ 2026.11.0 (the core version; any installation method - OS, Supervised, Container or Core)
+> - Python ≥ 3.14.2
 
-On Home Assistant 2026.11 or later, the built-in Marketplace (option 1) is the
-simplest method. On earlier versions, use HACS (option 2).
+The Marketplace built into Home Assistant (option 1) is the simplest method.
+Home Assistant earlier than 2026.11.0 is supported by ESP-Weaver 0.0.3, not by
+later versions.
 
-### Option 1: Marketplace (Home Assistant 2026.11 or later)
+### Option 1: Marketplace
+
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=espressif&repository=esp_weaver&category=integration)
+
+Or add it manually:
 
 1. Navigate to **Settings** → **Marketplace**. On first use, select **I understand the risks and agree** and click **Continue**
 2. Click **Add from link**, enter `https://github.com/espressif/esp_weaver` under **GitHub link** and click **Add**
@@ -271,7 +276,7 @@ Before the device is reached, the flow requires the device's **product**
 to be selected, in two steps: manufacturer, then that manufacturer's products. Every file found is listed and
 nothing is preselected; identical copies of a product are shown as one line, while
 differing versions are shown as one line each, labelled with their source
-(`built-in`, `custom file`, `saved`, `online`). How the list is
+(`built-in`, `custom file`, `saved`). How the list is
 assembled and labelled is covered in the guide under
 [Choosing when adding a device](docs/device_profiles_in_detail.md#choosing-when-adding-a-device).
 
@@ -300,10 +305,10 @@ that file plus a built-in layer of the ten shared RainMaker services. Files are
 never merged, no file overrides another, and there is no fallback to another
 file: the product the user selected is the one applied.
 
-The list is assembled from four sources - your folder
-(`<config>/esp_weaver/`), the built-in files, cached copies kept from earlier
-bindings, and the profile repository
-([`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles)).
+The list is assembled from three sources - your folder
+(`<config>/esp_weaver/`), the built-in files (installed from the
+`esp-weaver-profiles` PyPI package), and cached copies kept from earlier
+bindings.
 Which product a device
 belongs to is determined by its `model`; the device types it reports are then
 resolved entity by entity, so a type the product declares but the device does
@@ -313,15 +318,18 @@ matched is covered in the guide under
 
 ### The built-in products
 
-Espressif ships 35 files under `device_profiles/espressif/classic/`, one per
-useful known device type and named after it (19 RainMaker standard types and
-16 extension types). These are for ESP RainMaker devices. The same 35 types are
-shipped again under `device_profiles/espressif/neo/` for ESP RainMaker Neo
-devices, which report some parameters differently; the files have the same
-names and the same product IDs, and differ only in their directory.
-Each type is one line of the product list: the integration determines which SDK a
-device is built on from the mDNS service it advertises, and the selected
-device is bound to the file for its SDK. `esp.device.other` and `esp.device.thread-br` are omitted
+Espressif ships 35 files for ESP RainMaker devices, one per useful known
+device type and named after it (19 RainMaker standard types and 16 extension
+types). The same 35 types are shipped again for ESP RainMaker Neo devices,
+which report some parameters differently; the files have the same names and
+the same product IDs, and differ only in their directory. Each type is one
+line of the product list: the integration determines which SDK a device is
+built on from the mDNS service it advertises, and the selected device is
+bound to the file for its SDK. The files are installed with the integration
+as the `esp-weaver-profiles` package, and can be read under
+[`vendors/espressif/`](https://github.com/espressif/esp-weaver-profiles/tree/main/vendors/espressif)
+in the profile repository, in `classic/` and `neo/`.
+`esp.device.other` and `esp.device.thread-br` are omitted
 because neither has an entity mapping; a real product using the former needs
 its own profile. Each built-in file declares exactly one type, so a node of
 several types - for example the esp-rainmaker `multi_device` example - needs a
@@ -329,8 +337,9 @@ profile that declares those types together; no such profile is built in, and one
 written by copying the blocks (see below). How to copy them, by device type, is described in the
 [development guide](docs/developing_a_product_profile.md#writing-a-profile).
 
-One more file is built in, `device_profiles/service_layer.yaml`, beside the
-`espressif/` directory. It is the service layer: the mapping of the standard
+One more file is built in, `service_layer.yaml`. It is not among the product
+files: it comes with the `aioespweaver` library the integration is built on.
+It is the service layer: the mapping of the standard
 RainMaker services (time zone, reboot, factory reset and so on), shared by
 every product of either SDK. It is not a product and is not in the product list;
 a product profile need not declare these services.
@@ -362,23 +371,21 @@ Add `vendor`, `product` and `model` at the top of the file, with
 `vendor_label` and `product_label` as the display names and
 `vendor_labels` / `product_labels` for their translations.
 The folder is located outside the integration, so upgrading ESP-Weaver does not
-overwrite files placed there; a file left in
-`custom_components/esp_weaver/device_profiles/` is listed as well, but is
-removed by the next upgrade, and a repair reports this. A file can be placed
-there in three ways: copy it over Samba, SSH or a file editor app; upload it on the
-first step of **Add integration** → **ESP-Weaver**; or pass
-`esp_weaver.reload` a `url` to download it from.
+overwrite files placed there. A file can be placed there in three ways: copy it
+over Samba, SSH or a file editor app; upload it on the first step of
+**Add integration** → **ESP-Weaver**; or pass `esp_weaver.reload` a `url` to
+download it from.
 
 ### Updates
 
 When a device is added, the integration stores a copy of the selected product's content, and
-the device keeps using that copy. Editing a file, or the repository publishing a new version,
-therefore changes no device that has already been added. Where
+the device keeps using that copy. Editing a file, or upgrading the `esp-weaver-profiles`
+package, therefore changes no device that has already been added. Where
 a product's current content differs from what its devices are bound to, a
 repair offers the update for every device on that product together;
 confirming applies it, and a single device is moved to another product from
 its **Configure** dialog. `esp_weaver.reload` re-reads the folders, refreshes
-the repository copy and those repairs, and reloads every device; it is
+those repairs, and reloads every device; it is
 available to administrators only. How an edit takes effect, and the common mistakes, are described in the
 guide under [How an edit takes effect](docs/device_profiles_in_detail.md#how-an-edit-takes-effect).
 
@@ -428,9 +435,8 @@ shows which lines of that firmware each part of its profile corresponds to.
   local network, it takes the session from Home Assistant, which opens it again on
   its next action or poll. Entities stay available meanwhile and the action
   is still delivered, one to two seconds later than usual.
-- **Cloud control is not available in this release.** The RainMaker code remains
-  in the repository but is not offered in the UI, so a device is controlled
-  over the local network only and needs firmware with local control.
+- **Local control only.** A device is controlled over the local network and
+  needs firmware with local control; there is no cloud control.
 - **Firmware updates and RainMaker scenes are not offered.** The device page
   shows the running firmware version, but installing firmware and the scenes
   stored on the device are handled by the ESP RainMaker Apps; use Home Assistant's own
@@ -462,6 +468,14 @@ on the node details page of the ESP RainMaker Apps; it is not a Wi-Fi password.
 **The device did not respond during connection setup** or **did not provide
 the information needed to add it.** The device was found but did not respond in time. No device was
 added; wait a few seconds and add it again.
+
+**The device shows "Retrying setup".** It did not answer when Home Assistant
+started or when it was reloaded. Home Assistant tries again on its own at
+growing intervals, up to ten minutes apart, and the entities are back once
+the device answers. A device that is switched back on is not left waiting
+for the next attempt: it is set up as soon as it announces itself on mDNS.
+If its IP address changed in the meantime, the new address is taken from
+mDNS.
 
 **The device is unavailable after it was working.** The integration polls
 every 60 seconds, so a device that lost power or Wi-Fi is noticed at the next
@@ -495,16 +509,22 @@ state is read back at once. A device that could not be reached is
 reconnected as described above, and becomes unavailable if it is still not
 reached 5 seconds after the connection was lost.
 
-**Verbose logging.** To enable debug logging, go to **Settings** → **Tools** → **Actions** and call
-`logger.set_level` with `custom_components.esp_weaver: debug`; it takes effect
-at once; the `logger:` section of `configuration.yaml` makes it permanent.
+**Verbose logging.** To enable debug logging, click **Enable debug logging** on
+the ESP-Weaver integration page (**Settings** → **Devices & services** →
+**ESP-Weaver**), or go to **Settings** → **Tools** → **Actions** and call
+`logger.set_level` with both `custom_components.esp_weaver: debug` and
+`aioespweaver: debug`; it takes effect at once; the `logger:` section of
+`configuration.yaml` makes it permanent.
 The diagnostics download on the device page (**⋮** → **Download
 diagnostics**) carries the node's reported structure and the bound profile,
 and should be attached to a bug report.
 
 ## Architecture
 
-This integration follows a layered architecture adhering to the single responsibility principle:
+This integration follows a layered architecture adhering to the single responsibility principle.
+The layers below the coordinator are the [`aioespweaver`](https://pypi.org/project/aioespweaver/)
+library, which knows nothing of Home Assistant; the integration requires it, and Home Assistant
+installs it:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -515,15 +535,15 @@ This integration follows a layered architecture adhering to the single responsib
 │  coordinator.py (ESPDataUpdateCoordinator)                  │
 │  └── Data updates, availability checks, reconnection        │
 ├─────────────────────────────────────────────────────────────┤
-│  iot/client/device_api.py (ESPWeaverApi)                    │
+│  aioespweaver.client.device_api (ESPWeaverApi)              │
 │  └── Main API coordinator, delegates to managers            │
 ├─────────────────────────────────────────────────────────────┤
-│  iot/client/client.py (ESPLocalCtrlClient)                  │
+│  aioespweaver.client.client (ESPLocalCtrlClient)            │
 │  └── ESP Local Control protocol                             │
-│  iot/client/neo_client.py (RMakerNeoClient)                 │
+│  aioespweaver.client.neo_client (RMakerNeoClient)           │
 │  └── ESP RainMaker Neo local control protocol               │
 ├─────────────────────────────────────────────────────────────┤
-│  iot/managers/ (Manager Classes)                            │
+│  aioespweaver.managers (Manager Classes)                    │
 │  ├── DeviceRegistry      - Device state registry            │
 │  ├── AvailabilityManager - Availability detection           │
 │  ├── ConnectionManager   - Connection lifecycle             │
@@ -538,13 +558,13 @@ This integration follows a layered architecture adhering to the single responsib
 |-----------|------|----------------|
 | **Coordinator** | `coordinator.py` | Data polling, availability checks, connection monitoring |
 | **Entity Base** | `entity.py` | Base entity classes; availability follows the coordinator |
-| **ESPWeaverApi** | `iot/client/device_api.py` | Top-level API coordinator |
-| **DeviceRegistry** | `iot/managers/device_registry.py` | Centralized device state management |
-| **ConnectionManager** | `iot/managers/connection_manager.py` | Connection establishment, reconnection |
-| **PropertyManager** | `iot/managers/property_manager.py` | Property operations, event dispatching |
-| **DeviceDiscoveryManager** | `iot/managers/entity_discovery.py` | Configuration parsing, entity discovery |
-| **ESPLocalCtrlClient** | `iot/client/client.py` | Protocol-level local device communication |
-| **RMakerNeoClient** | `iot/client/neo_client.py` | The same for an ESP RainMaker Neo device: its own endpoints, read and written request by request |
+| **ESPWeaverApi** | `aioespweaver.client.device_api` | Top-level API coordinator |
+| **DeviceRegistry** | `aioespweaver.managers.device_registry` | Centralized device state management |
+| **ConnectionManager** | `aioespweaver.managers.connection_manager` | Connection establishment, reconnection |
+| **PropertyManager** | `aioespweaver.managers.property_manager` | Property operations, event dispatching |
+| **DeviceDiscoveryManager** | `aioespweaver.managers.entity_discovery` | Configuration parsing, entity discovery |
+| **ESPLocalCtrlClient** | `aioespweaver.client.client` | Protocol-level local device communication |
+| **RMakerNeoClient** | `aioespweaver.client.neo_client` | The same for an ESP RainMaker Neo device: its own endpoints, read and written request by request |
 
 ## References
 

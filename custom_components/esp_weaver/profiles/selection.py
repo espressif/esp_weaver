@@ -6,36 +6,45 @@
 
 The binding is a config entry option: product id, source, and the hash of the
 content chosen. The store holds that content, so the device keeps resolving
-against what the user confirmed whatever happens to the file.
+against what the user confirmed whatever happens to the file. What a binding
+and a kept record are is the library's (``aioespweaver.profiles.selection``,
+``aioespweaver.profiles.kept``); here they meet the config entry and
+``.storage``.
 """
 
-from dataclasses import dataclass
+import asyncio
 import logging
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
-from homeassistant.config_entries import ConfigEntry
+from aioespweaver import PROTOCOL_CLASSIC, protocol_for_key
+from aioespweaver.profiles import (
+    KeptProfiles,
+    ProductCandidate,
+    ProfileBinding,
+    ProfileRegistry,
+    RegistryCache,
+)
+
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
-from ..const import CONF_NODE_ID, CONF_PROTOCOL
+from ..const import CONF_NODE_ID, CONF_PROTOCOL, DOMAIN
 from ..data import domain_data
-from ..identity import DOMAIN
-from ..iot.specs.protocols import PROTOCOL_CLASSIC, protocol_for_key
-from .catalog import ProfileCatalog
-from .loader import load_service_layer
-from .product import ProductCandidate
-from .registry import ProfileRegistry
-from .schema import DeviceProfile, profile_blocks
-from .store import async_get_store
+
+if TYPE_CHECKING:
+    from ..coordinator import ESPConfigEntry
+    from .catalog import ProfileCatalog
 
 _LOGGER = logging.getLogger(__name__)
 
-# The config entry option, and its keys.
+# The config entry option that holds the binding.
 OPTION_PROFILE: Final = "profile"
-BINDING_ID: Final = "id"
-BINDING_SOURCE: Final = "source"
-BINDING_HASH: Final = "hash"
+
+STORAGE_KEY: Final = f"{DOMAIN}.profiles"
+STORAGE_VERSION: Final = 1
 
 # The update repair: one per product, source and SDK, for every device bound
 # to it.
@@ -54,7 +63,7 @@ class ProfileMissingError(ConfigEntryError):
     some other file. The way out is to remove the device and add it again.
     """
 
-    def __init__(self, entry: ConfigEntry, binding: "ProfileBinding | None") -> None:
+    def __init__(self, entry: ESPConfigEntry, binding: ProfileBinding | None) -> None:
         """Describe the entry and what it was bound to, if anything."""
         if binding is None:
             key = "profile_unbound"
@@ -74,93 +83,68 @@ class ProfileMissingError(ConfigEntryError):
         self.binding = binding
 
 
-@dataclass(frozen=True, slots=True)
-class ProfileBinding:
-    """What one config entry says about the product it resolves against."""
-
-    id: str
-    source: str
-    hash: str
-
-    @classmethod
-    def from_entry(cls, entry: ConfigEntry) -> "ProfileBinding | None":
-        """Read the binding off an entry, or None if it has no usable one."""
-        option = entry.options.get(OPTION_PROFILE)
-        if not isinstance(option, dict):
-            return None
-        try:
-            return cls(
-                id=str(option[BINDING_ID]),
-                source=str(option[BINDING_SOURCE]),
-                hash=str(option[BINDING_HASH]),
-            )
-        except KeyError:
-            return None
-
-    @classmethod
-    def for_candidate(cls, candidate: ProductCandidate) -> "ProfileBinding":
-        """Return the binding that choosing this candidate produces.
-
-        For a kept copy, the source is the one it was kept from.
-        """
-        return cls(
-            id=candidate.id, source=candidate.watched_source, hash=candidate.hash
-        )
-
-    def as_option(self) -> dict[str, Any]:
-        """Return the binding in the form the config entry stores."""
-        return {
-            BINDING_ID: self.id,
-            BINDING_SOURCE: self.source,
-            BINDING_HASH: self.hash,
-        }
+def binding_of(entry: ESPConfigEntry) -> ProfileBinding | None:
+    """Read the binding off an entry, or None if it has no usable one."""
+    return ProfileBinding.from_stored(entry.options.get(OPTION_PROFILE))
 
 
 def options_with_binding(
     options: dict[str, Any] | None, binding: ProfileBinding
 ) -> dict[str, Any]:
     """Return the entry options with this binding in place of any earlier one."""
-    return {**(options or {}), OPTION_PROFILE: binding.as_option()}
+    return {**(options or {}), OPTION_PROFILE: binding.as_stored()}
 
 
-@dataclass(frozen=True, slots=True)
-class DeviceIdentity:
-    """What the device page says a device is, from the product it is bound to.
+class ProfileStore:
+    """The profiles devices are bound to, persisted under ``.storage``."""
 
-    The serial number is the node id. Manufacturer and model are the bound
-    product's vendor and label: what Home Assistant treats the device as,
-    which its entities are built from. They follow the binding, so a rebind
-    changes them. The model id is not here: it is the device's own word
-    (``info.model``, when the firmware set one), written by the coordinator
-    from the node config, so the page shows both what the user picked and
-    what the device says it is.
-    """
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Wrap Home Assistant's store without reading it yet."""
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._kept = KeptProfiles()
+        self._loaded = False
+        self._load_lock = asyncio.Lock()
 
-    serial_number: str
-    manufacturer: str | None = None
-    model: str | None = None
+    async def async_load(self) -> None:
+        """Read the store, once; a record today's schema refuses is not offered."""
+        async with self._load_lock:
+            if self._loaded:
+                return
+            self._kept.load(await self._store.async_load())
+            self._loaded = True
 
-    @classmethod
-    def of(
-        cls,
-        node_id: str,
-        product: ProductCandidate | None,
-        language: str = "en",
-    ) -> "DeviceIdentity":
-        """Return what the page says about a node bound to this product."""
-        if product is None:
-            return cls(node_id)
-        return cls(
-            serial_number=node_id,
-            manufacturer=product.localized_vendor(language),
-            model=product.label,
-        )
+    def get(self, product_id: str, content_hash: str) -> ProductCandidate | None:
+        """Return the stored profile for this product and content, or None."""
+        return self._kept.get(product_id, content_hash)
+
+    def candidates(self) -> list[ProductCandidate]:
+        """Return everything stored, each as a candidate a device could choose."""
+        return self._kept.candidates()
+
+    async def async_put(self, candidate: ProductCandidate) -> None:
+        """Keep a candidate's content by product id and hash; existing keys stay."""
+        if self._kept.put(candidate, dt_util.utcnow()):
+            await self._store.async_save(self._kept.snapshot())
+
+    async def async_prune(self, keep: set[tuple[str, str]]) -> None:
+        """Drop every stored profile not among the ``(product id, hash)`` pairs given."""
+        if self._kept.prune(keep, dt_util.utcnow()):
+            await self._store.async_save(self._kept.snapshot())
 
 
-def entry_sdk(entry: ConfigEntry) -> str:
+async def async_get_store(hass: HomeAssistant) -> ProfileStore:
+    """Return the shared store, reading it on first use."""
+    data = domain_data(hass)
+    if data.store is None:
+        data.store = ProfileStore(hass)
+    await data.store.async_load()
+    return data.store
+
+
+def entry_sdk(entry: ESPConfigEntry) -> str:
     """Return the RainMaker SDK an entry's device is built on: ``classic`` or ``neo``.
 
-    An entry that stores none - made before Neo, or a cloud device - is classic.
+    An entry that stores none was made before Neo, and is classic.
     """
     return protocol_for_key(entry.data.get(CONF_PROTOCOL)).key
 
@@ -178,7 +162,7 @@ def update_issue_id(
 
 def entries_to_update(
     hass: HomeAssistant, product_id: str, source: str, content_hash: str, sdk: str
-) -> list[ConfigEntry]:
+) -> list[ESPConfigEntry]:
     """Return the entries bound to this product from this source and behind it.
 
     Only those whose device is built on ``sdk``.
@@ -186,20 +170,12 @@ def entries_to_update(
     return [
         entry
         for entry in hass.config_entries.async_entries(DOMAIN)
-        if (binding := ProfileBinding.from_entry(entry)) is not None
+        if (binding := binding_of(entry)) is not None
         and binding.id == product_id
         and binding.source == source
         and binding.hash != content_hash
         and entry_sdk(entry) == sdk
     ]
-
-
-async def _async_service_layer(hass: HomeAssistant) -> list[DeviceProfile]:
-    """Return the built-in service layer, read once per run."""
-    data = domain_data(hass)
-    if data.service_layer is None:
-        data.service_layer = await hass.async_add_executor_job(load_service_layer)
-    return data.service_layer
 
 
 async def async_registry_for_candidate(
@@ -208,28 +184,20 @@ async def async_registry_for_candidate(
     """Return the registry a device bound to this candidate resolves against.
 
     Raises:
-        ValueError: The candidate has not been fetched.
+        ValueError: The candidate carries no content.
     """
-    if candidate.content is None:
-        raise ValueError(f"{candidate.id} has no content to build a registry from")
-
-    # Keyed by product as well as hash: the registry is stamped with the
-    # product id it was built for, and two products can share a mapping.
-    registries = domain_data(hass).registries
-    cache_key = (candidate.id, candidate.hash)
-    if (cached := registries.get(cache_key)) is not None:
-        return cached
-
-    devices, services = profile_blocks(candidate.content, candidate.id)
-    registry = ProfileRegistry.for_product(
-        candidate.id, devices, services, await _async_service_layer(hass)
-    )
-    registries[cache_key] = registry
-    return registry
+    data = domain_data(hass)
+    if (registries := data.registries) is None:
+        async with data.registries_lock:
+            if (registries := data.registries) is None:
+                # Reads the service layer that ships with the library.
+                registries = await hass.async_add_executor_job(RegistryCache.shipped)
+                data.registries = registries
+    return registries.for_candidate(candidate)
 
 
 async def async_stored_product_for_entry(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: ESPConfigEntry
 ) -> ProductCandidate:
     """Return the product an entry is bound to, exactly as the store holds it.
 
@@ -239,7 +207,7 @@ async def async_stored_product_for_entry(
         ProfileMissingError: The entry has no binding, or the store no longer
             holds the content it is bound to.
     """
-    binding = ProfileBinding.from_entry(entry)
+    binding = binding_of(entry)
     if binding is None:
         _LOGGER.error(
             "Node %s was added before products were chosen per device and has "
@@ -263,7 +231,7 @@ async def async_stored_product_for_entry(
 
 
 async def async_registry_for_entry(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: ESPConfigEntry
 ) -> ProfileRegistry:
     """Return the registry this entry's device resolves against.
 
@@ -288,7 +256,7 @@ async def async_keep(
 
 
 async def async_bind(
-    hass: HomeAssistant, entry: ConfigEntry, candidate: ProductCandidate
+    hass: HomeAssistant, entry: ESPConfigEntry, candidate: ProductCandidate
 ) -> ProfileBinding:
     """Bind an entry to a candidate, keeping the content it was bound to."""
     binding = await async_keep(hass, candidate)
@@ -311,7 +279,7 @@ def async_sync_binding_issues(hass: HomeAssistant, catalog: ProfileCatalog) -> N
 
     outdated: dict[tuple[str, str, str], ProductCandidate] = {}
     for entry in hass.config_entries.async_entries(DOMAIN):
-        binding = ProfileBinding.from_entry(entry)
+        binding = binding_of(entry)
         if binding is None:
             continue
         sdk = entry_sdk(entry)
@@ -344,7 +312,7 @@ def async_sync_binding_issues(hass: HomeAssistant, catalog: ProfileCatalog) -> N
             translation_key="profile_update",
             translation_placeholders={
                 "product": candidate.id,
-                "product_label": candidate.label,
+                "product_label": candidate.localized_label(hass.config.language),
                 "source": candidate.source,
                 "count": str(len(devices)),
                 "devices": ", ".join(entry.title for entry in devices),
@@ -363,7 +331,7 @@ async def async_prune_store(hass: HomeAssistant) -> None:
     keep = {
         (binding.id, binding.hash)
         for entry in hass.config_entries.async_entries(DOMAIN)
-        if (binding := ProfileBinding.from_entry(entry)) is not None
+        if (binding := binding_of(entry)) is not None
     }
     store = await async_get_store(hass)
     await store.async_prune(keep)

@@ -4,31 +4,31 @@
 
 """ESP-Weaver light entity, driven entirely by device profiles."""
 
-from typing import Any, Final
+from typing import Any, Final, override
+
+from aioespweaver.profiles import EntityBinding
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.const import Platform
 
-from .entity import ATTR_STATE, ESPWeaverPoweredEntity
-from .helpers.discovery import binding_platform_setup
-from .profiles import EntityBinding
+from .entity import ATTR_STATE, ESPWeaverPoweredEntity, binding_platform_setup
 
 # Writes are HTTP requests the ESP32 takes best one at a time.
 PARALLEL_UPDATES: Final = 1
 
 # Profile attribute names this platform understands. Everything else the
 # profile declares lands in extra_attributes as read-only detail.
+ATTR_BRIGHTNESS: Final = "brightness"
 ATTR_HUE: Final = "hue"
 ATTR_SATURATION: Final = "saturation"
+ATTR_COLOR_TEMP_KELVIN: Final = "color_temp_kelvin"
 ATTR_COLOR_MODE: Final = "color_mode"
+ATTR_EFFECT: Final = "effect"
 
 # Which mode to report when the device supports several but never says which
 # one is active.
@@ -48,6 +48,9 @@ class ESPWeaverLight(ESPWeaverPoweredEntity, LightEntity):
     a colour light.
     """
 
+    _last_color_mode: ColorMode | None = None
+
+    @override
     def _configure(self) -> None:
         """Set up the light."""
         binding = self._binding
@@ -70,6 +73,7 @@ class ESPWeaverLight(ESPWeaverPoweredEntity, LightEntity):
         if (maximum := bounds.get("max")) is not None:
             self._attr_max_color_temp_kelvin = int(maximum)
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Adopt a report, noting a colour mode this light does not offer."""
         # Unknown is the firmware leaving the choice to Home Assistant (Light
@@ -78,6 +82,7 @@ class ESPWeaverLight(ESPWeaverPoweredEntity, LightEntity):
         return self._apply_checked(reported, ATTR_COLOR_MODE, known, "colour mode")
 
     @property
+    @override
     def color_mode(self) -> ColorMode | None:
         """Return the colour mode the light is currently in."""
         supported = self._attr_supported_color_modes or set()
@@ -88,9 +93,13 @@ class ESPWeaverLight(ESPWeaverPoweredEntity, LightEntity):
         if isinstance(reported, str) and reported in supported:
             return ColorMode(reported)
 
+        if self._last_color_mode in supported:
+            return self._last_color_mode
+
         return next((mode for mode in _COLOR_MODE_PRIORITY if mode in supported), None)
 
     @property
+    @override
     def brightness(self) -> int | None:
         """Return the brightness, or None while the light is off."""
         brightness = self._values.get(ATTR_BRIGHTNESS)
@@ -99,6 +108,7 @@ class ESPWeaverLight(ESPWeaverPoweredEntity, LightEntity):
         return int(brightness)
 
     @property
+    @override
     def hs_color(self) -> tuple[float, float] | None:
         """Return the hue and saturation pair, if the device has both."""
         hue = self._values.get(ATTR_HUE)
@@ -108,39 +118,56 @@ class ESPWeaverLight(ESPWeaverPoweredEntity, LightEntity):
         return (float(hue), float(saturation))
 
     @property
+    @override
     def color_temp_kelvin(self) -> int | None:
         """Return the colour temperature in kelvin, if the device has one."""
         return self._value(ATTR_COLOR_TEMP_KELVIN, int)
 
     @property
+    @override
     def effect(self) -> str | None:
         """Return the active effect, if the profile declares one."""
         return self._value(ATTR_EFFECT, str)
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on, applying whatever the service call asked for."""
         values: dict[str, Any] = {ATTR_STATE: True}
         attributes = self._binding.attributes
         supported = self._attr_supported_color_modes or set()
+        selected_mode: ColorMode | None = None
 
-        if ATTR_BRIGHTNESS in kwargs and ATTR_BRIGHTNESS in attributes:
-            values[ATTR_BRIGHTNESS] = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs and ATTR_BRIGHTNESS in attributes:
+            values[ATTR_BRIGHTNESS] = kwargs[LightServiceArgument.BRIGHTNESS]
 
-        if ATTR_HS_COLOR in kwargs and ColorMode.HS in supported:
-            hue, saturation = kwargs[ATTR_HS_COLOR]
+        if LightServiceArgument.HS_COLOR in kwargs and ColorMode.HS in supported:
+            hue, saturation = kwargs[LightServiceArgument.HS_COLOR]
             values[ATTR_HUE] = hue
             values[ATTR_SATURATION] = saturation
             self._select_color_mode(values, ColorMode.HS)
+            selected_mode = ColorMode.HS
 
-        if ATTR_COLOR_TEMP_KELVIN in kwargs and ColorMode.COLOR_TEMP in supported:
-            values[ATTR_COLOR_TEMP_KELVIN] = kwargs[ATTR_COLOR_TEMP_KELVIN]
+        if (
+            LightServiceArgument.COLOR_TEMP_KELVIN in kwargs
+            and ColorMode.COLOR_TEMP in supported
+        ):
+            values[ATTR_COLOR_TEMP_KELVIN] = kwargs[
+                LightServiceArgument.COLOR_TEMP_KELVIN
+            ]
             self._select_color_mode(values, ColorMode.COLOR_TEMP)
+            selected_mode = ColorMode.COLOR_TEMP
 
-        if ATTR_EFFECT in kwargs and ATTR_EFFECT in attributes:
-            values[ATTR_EFFECT] = kwargs[ATTR_EFFECT]
+        if LightServiceArgument.EFFECT in kwargs and ATTR_EFFECT in attributes:
+            values[ATTR_EFFECT] = kwargs[LightServiceArgument.EFFECT]
 
-        await self._apply(values)
+        payload = self._write_payload(values)
+        await self._send(payload)
+        if selected_mode is not None:
+            self._last_color_mode = selected_mode
+        self._values.update(self._binding.accepted(values))
+        self.async_write_ha_state()
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
         await self._apply({ATTR_STATE: False})

@@ -6,7 +6,10 @@
 
 from decimal import Decimal
 import logging
-from typing import Final
+import math
+from typing import Final, override
+
+import probatio
 
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.components.number import (
@@ -25,9 +28,8 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, intent
-import voluptuous as vol
 
-from .identity import DOMAIN
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,16 +55,19 @@ def _fit_to_entity(value: float, state: State) -> float:
     """Snap a spoken value onto the entity's step; refuse one outside its range.
 
     Raises:
-        IntentHandleError: Out of range. ``IntentHandleError`` takes no
-            translation key, so the message is English.
+        IntentHandleError: Not finite or out of range. ``IntentHandleError``
+            takes no translation key, so the message is English.
     """
+    if not math.isfinite(value):
+        raise intent.IntentHandleError(f"Value {value} is not a finite number")
+
     step = state.attributes.get(ATTR_STEP, 1.0)
     if step > 0:
         value = round(round(value / step) * step, _step_precision(step))
         _LOGGER.debug("Rounded value to step %s: %s", step, value)
 
-    minimum = state.attributes.get(ATTR_MIN, float("-inf"))
-    maximum = state.attributes.get(ATTR_MAX, float("inf"))
+    minimum = state.attributes.get(ATTR_MIN, -math.inf)
+    maximum = state.attributes.get(ATTR_MAX, math.inf)
     if value < minimum or value > maximum:
         unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT, "")
         allowed = f"{minimum} to {maximum}" + (f" {unit}" if unit else "")
@@ -83,11 +88,12 @@ class NumberSetValueIntent(intent.IntentHandler):
     intent_type = INTENT_NUMBER_SET_VALUE
     description = "Sets the value of a number entity by entity_id"
     slot_schema = {
-        vol.Required("entity_id"): intent.non_empty_string,
-        vol.Required("value"): vol.Coerce(float),
+        probatio.Required("entity_id"): intent.non_empty_string,
+        probatio.Required("value"): probatio.Coerce(float),
     }
     platforms = {NUMBER_DOMAIN}
 
+    @override
     async def async_handle(self, intent_obj: intent.Intent) -> intent.IntentResponse:
         """Set the entity named in the slots, and answer with its new state."""
         hass = intent_obj.hass

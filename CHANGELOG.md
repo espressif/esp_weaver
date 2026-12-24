@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.4] - 2026-12-25
+
+### Added
+
+- Home Assistant Marketplace manifest metadata (`categories`, `connectivity`,
+  and `loggers`).
+- Integration brand images under `brand/` (`icon`, `logo`, `dark_logo`, and
+  their `@2x` variants).
+
+### Changed
+
+- Home Assistant 2026.11.0 or newer (Python 3.14.2 or newer) is now required.
+- Device communication and profile logic moved to the `aioespweaver` package,
+  and built-in product profiles moved to `esp-weaver-profiles` (maintained in
+  the profile repository under `vendors/espressif/`). Home Assistant installs
+  both from PyPI on first load after upgrading; existing devices keep their
+  entities.
+- Devices unreachable during setup now retry automatically ("Retrying setup")
+  and complete setup immediately upon reappearing on mDNS, including after an
+  IP address change.
+- Profile validation errors now use Home Assistant's standard validation
+  wording (for example, `required key not provided at 'model'`).
+
+### Fixed
+
+- Race conditions when unloading and setting up entries concurrently.
+- Entity state updating before the device confirms a write.
+- Entities remaining available after an unexpected refresh failure.
+- Dual-mode lights without a `color_mode` parameter forgetting the last applied
+  color mode (`hs` vs `color_temp`).
+
+### Removed
+
+- Runtime online fetching of the `esp-weaver-profiles` GitHub repository
+  (`index.json` mirror); built-in product profiles now come directly from the
+  `esp-weaver-profiles` PyPI package, alongside local custom profiles under
+  `<config>/esp_weaver/`.
+- Unused RainMaker cloud control, Bluetooth provisioning, and pull-request
+  profile source code. Local network discovery and control work as before.
+
 ## [0.0.3] - 2026-12-09
 
 ### Added
@@ -97,6 +137,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Multi-language support (English, Simplified Chinese)
 - Diagnostics support with sensitive data redaction
 
+[0.0.4]: https://github.com/espressif/esp_weaver/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/espressif/esp_weaver/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/espressif/esp_weaver/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/espressif/esp_weaver/releases/tag/v0.0.1

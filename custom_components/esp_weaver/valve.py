@@ -4,7 +4,7 @@
 
 """ESP-Weaver valve entity, driven entirely by device profiles."""
 
-from typing import Final
+from typing import Final, override
 
 from homeassistant.components.valve import (
     ValveDeviceClass,
@@ -18,8 +18,8 @@ from .entity import (
     POSITION_CLOSED,
     POSITION_OPEN,
     ESPWeaverPositionEntity,
+    binding_platform_setup,
 )
-from .helpers.discovery import binding_platform_setup
 
 # Writes are HTTP requests the ESP32 takes best one at a time.
 PARALLEL_UPDATES: Final = 1
@@ -30,6 +30,7 @@ class ESPWeaverValve(ESPWeaverPositionEntity, ValveEntity):
 
     _device_class_enum = ValveDeviceClass
 
+    @override
     def _configure(self) -> None:
         """Set up the valve."""
 
@@ -46,18 +47,22 @@ class ESPWeaverValve(ESPWeaverPositionEntity, ValveEntity):
         self._attr_supported_features = features
 
     @property
+    @override
     def current_valve_position(self) -> int | None:
         """Return how far open the valve is, from 0 closed to 100 open."""
         return self._position
 
+    @override
     async def async_open_valve(self) -> None:
         """Open the valve fully."""
         await self._apply({ATTR_POSITION: POSITION_OPEN})
 
+    @override
     async def async_close_valve(self) -> None:
         """Close the valve fully."""
         await self._apply({ATTR_POSITION: POSITION_CLOSED})
 
+    @override
     async def async_set_valve_position(self, position: int) -> None:
         """Move the valve to a given position."""
         await self._apply({ATTR_POSITION: position})

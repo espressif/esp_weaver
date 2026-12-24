@@ -10,28 +10,27 @@ rebinds every one of them at once.
 
 from typing import TYPE_CHECKING, Any
 
-from homeassistant import data_entry_flow
-from homeassistant.components.repairs import RepairsFlow
+from aioespweaver.specs.protocols import protocol_for_key
+import probatio
+
+from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-import voluptuous as vol
 
 from .const import CONF_NODE_ID
 from .data import domain_data
 from .flows.const import PLACEHOLDER_COUNT, PLACEHOLDER_PRODUCT, PLACEHOLDER_ROWS
 from .flows.profile_choice import markdown_literal
-from .iot.specs.protocols import protocol_for_key
 from .profiles import (
     ISSUE_DATA_HASH,
     ISSUE_DATA_PRODUCT,
     ISSUE_DATA_SDK,
     ISSUE_DATA_SOURCE,
-    CatalogError,
     ProductCandidate,
     ProfileMissingError,
     async_bind,
-    async_fetch_content,
     async_get_catalog,
+    async_prune_store,
     async_registry_for_candidate,
     async_registry_for_entry,
     build_preview,
@@ -40,11 +39,10 @@ from .profiles import (
 )
 
 if TYPE_CHECKING:
-    from .iot.client.device_api import ESPWeaverApi
+    from aioespweaver.client.device_api import ESPWeaverApi
 
 STEP_CONFIRM = "confirm"
 ABORT_GONE = "profile_update_gone"
-ABORT_FETCH_FAILED = "profile_update_fetch_failed"
 
 # Stands in for a count that could not be made.
 UNKNOWN = "?"
@@ -64,7 +62,7 @@ class ProfileUpdateFlow(RepairsFlow):
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Show what changes.
 
         Home Assistant passes ``{"issue_id": ...}`` to this step, which is not
@@ -74,7 +72,7 @@ class ProfileUpdateFlow(RepairsFlow):
 
     async def async_step_confirm(
         self, user_input: dict[str, Any] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Show the before and after for each device, and rebind on confirmation."""
         catalog = await async_get_catalog(self.hass)
         candidate = catalog.by_hash(self._hash, self._product_id, self._source)
@@ -83,28 +81,26 @@ class ProfileUpdateFlow(RepairsFlow):
         if candidate is None:
             return self.async_abort(reason=ABORT_GONE)
 
-        try:
-            fetched = await async_fetch_content(self.hass, candidate)
-        except CatalogError:
-            return self.async_abort(reason=ABORT_FETCH_FAILED)
-
         # Each rebind sets its entry up again; the last prunes what nothing
         # points at any more.
         entries = entries_to_update(
-            self.hass, self._product_id, self._source, fetched.hash, self._sdk
+            self.hass, self._product_id, self._source, candidate.hash, self._sdk
         )
         if user_input is not None:
             for entry in entries:
-                await async_bind(self.hass, entry, fetched)
+                await async_bind(self.hass, entry, candidate)
+            await async_prune_store(self.hass)
             return self.async_create_entry(data={})
 
         return self.async_show_form(
             step_id=STEP_CONFIRM,
-            data_schema=vol.Schema({}),
+            data_schema=probatio.Schema({}),
             description_placeholders={
-                PLACEHOLDER_PRODUCT: fetched.title,
+                PLACEHOLDER_PRODUCT: candidate.localized_title(
+                    self.hass.config.language
+                ),
                 PLACEHOLDER_COUNT: str(len(entries)),
-                PLACEHOLDER_ROWS: await _rows(self.hass, entries, fetched),
+                PLACEHOLDER_ROWS: await _rows(self.hass, entries, candidate),
             },
         )
 
@@ -123,7 +119,7 @@ async def _rows(
 
 async def _counts(
     hass: HomeAssistant,
-    api: "ESPWeaverApi | None",
+    api: ESPWeaverApi | None,
     entry: ConfigEntry,
     candidate: ProductCandidate,
 ) -> tuple[str, str]:
@@ -140,7 +136,7 @@ async def _counts(
         proposed = await async_registry_for_candidate(hass, candidate)
         before = setup_report(build_preview(current, node_id, node_config, params))
         after = setup_report(build_preview(proposed, node_id, node_config, params))
-    except (ProfileMissingError, KeyError, TypeError, ValueError):
+    except ProfileMissingError, KeyError, TypeError, ValueError:
         return UNKNOWN, UNKNOWN
     return str(len(before["created"])), str(len(after["created"]))
 

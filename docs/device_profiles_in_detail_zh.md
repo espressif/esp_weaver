@@ -68,8 +68,8 @@ devices:
 - **`devices:`** 声明该产品上报的全部**设备**类型，即节点配置 `devices[]` 中的
   `esp.device.*`。同一 `(type, name)` 在一份文件中只能出现一次。
 - **`services:`** 声明**服务**类型，即节点配置 `services[]` 中的 `esp.service.*`。十个
-  RainMaker 公共服务（`ota`、`time`、`schedule`、`scenes`、`system`、`local_control`、`connectivity`、`groups`、`rmaker-controller`、`rmaker-user-auth`）已由内置的
-  `device_profiles/service_layer.yaml` 提供，产品 profile 不必重复；声明了同一类型时以产品
+  RainMaker 公共服务（`ota`、`time`、`schedule`、`scenes`、`system`、`local_control`、`connectivity`、`groups`、`rmaker-controller`、`rmaker-user-auth`）已由内置的服务层
+  （`service_layer.yaml`，随集成所依赖的 `aioespweaver` 库提供）提供，产品 profile 不必重复；声明了同一类型时以产品
   profile 为准。内置服务层仅用于补充：产品 profile 未声明的类型才使用内置定义。
 
 `devices:` 与 `services:` 分属彼此独立的两张查找表：将服务类型写入 `devices:` 不会报错，但也不会匹配。
@@ -111,14 +111,13 @@ esp_weaver/
 
 ### 添加设备时选择
 
-添加设备时，在搜索设备之前先选择产品：先选择厂商，再选择该厂商的产品。产品由您确定，无需先连接设备。这两步列出四个来源中找到的**每一份**文件：
+添加设备时，在搜索设备之前先选择产品：先选择厂商，再选择该厂商的产品。产品由您确定，无需先连接设备。这两步列出三个来源中找到的**每一份**文件：
 
 | 来源 | 列表中的标注 | 位置 | 说明 |
 |------|------------|------|------|
-| 内置 | 「内置」 | `custom_components/esp_weaver/device_profiles/espressif/`（`classic/` 与 `neo/`） | 随集成安装，始终可用。它是仓库 `vendors/espressif/` 在打包时的一份副本；两处相同时每个乐鑫产品只有一行 |
+| 内置 | 「内置」 | 集成依赖的 `esp-weaver-profiles` PyPI 包（`classic/` 与 `neo/`） | 随集成安装，离线可用。包含随 `esp-weaver-profiles` 发布的内置产品配置文件（如 `vendors/espressif/`） |
 | 您的文件夹 | 「自定义文件」 | `<配置目录>/esp_weaver/` | 自行放入的文件 |
 | 缓存 | 「已保存」 | `.storage/esp_weaver.profiles` | 某台设备绑定时留存的内容副本，使设备离线时也能解析；可能比其来源文件旧 |
-| 仓库 | 「在线」 | GitHub 上的 [`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles)，经 HTTPS 读取 | 本地副本存于 `.storage/esp_weaver.repository`，分两层。索引层（每个产品一条，数百字节）在显示列表时获取并按索引更新；文件按产品下载：仅在选中某个产品时下载该产品的文件，本地副本中已有该文件且哈希与索引一致时不再下载。已下载的产品仅在刷新时索引显示其哈希发生变化的情况下重新下载一次，绑定该产品的设备收到的更新提示即来源于此。每次下载都校验格式与哈希。无法联网时按上次同步的副本列出，列表顶部会给出说明；下载过的产品在离线时始终可选，从未下载过的仓库产品在离线时选中会提示「无法加载所选产品。请检查网络连接，或选择其他产品。」 |
 
 **第一步：厂商。** 列表为厂商名称，每个有 profile 的厂商一项。无论文件放在何处，都列在其声明的
 `vendor` 下。
@@ -137,19 +136,17 @@ esp_weaver/
 ...
 ```
 
-同一产品的多份副本只要完全相同（名称相同、映射相同），无论位于何处，都合并为一行：内置的乐鑫 profile 和仓库中的同一文件、您原样复制到文件夹中的文件、设备绑定时留存而原文件未变的缓存副本。这些副本之间没有差别，因此按来源顺序（您的文件夹、内置、缓存、仓库）取第一份代表全部。
+同一产品的多份副本只要完全相同（名称相同、映射相同），无论位于何处，都合并为一行：您原样复制到文件夹中的文件、以及设备绑定时留存而原文件未变的缓存副本。这些副本之间没有差别，因此按来源顺序（您的文件夹、内置、缓存）取第一份代表全部。
 
-同一产品有多个**版本**时，每个版本列一行，每行以一个标注说明其来源——「内置」「自定义文件」「已保存」「在线」（英文界面为 `built-in`、`custom file`、`saved`、`online`）——由您从中选择。集成不代为决定，也不显示路径或哈希，该标注足以区分各版本。只有一个版本的产品不带任何标注，与其他产品有几个来源无关。例如，某厂商既有内置文件，又有您修改过的同名产品文件，且仓库中的 `humidifier.yaml` 在集成打包之后又有修改，其列表如下：
+同一产品有多个**版本**时，每个版本列一行，每行以一个标注说明其来源——「内置」「自定义文件」「已保存」（英文界面为 `built-in`、`custom file`、`saved`）——由您从中选择。集成不代为决定，也不显示路径或哈希，该标注足以区分各版本。只有一个版本的产品不带任何标注，与其他产品有几个来源无关。例如，某厂商既有内置文件，又有您修改过的同名产品文件，且旧设备仍绑定着早期版本，其列表如下：
 
 ```
 灯泡-*
 加湿器-*  [内置]
-加湿器-*  [在线]
+加湿器-*  [已保存]
 开关-*  [自定义文件]
 开关-*  [内置]
 ```
-
-仓库按某个 pull request 读取时，来自该 pull request 的行不标「在线」，而标 `开关-*  [pull request #123]`，即 PR 作者需要查找的行。本版本不提供按 pull request 读取的功能，见[发布到仓库](#发布到仓库)。
 
 仅当两行仍然完全相同时才附加更多信息：您的两份文件 `vendor`、`product` 相同而映射不同时，各附文件名；同一产品有两份缓存副本时，各附哈希；两个不同产品的 `product_label`、`model` 恰好相同时，各附文件：
 
@@ -172,7 +169,7 @@ Light-A10  [自定义文件: porch.yaml]
 两步都不代替用户选择，也不预选任何一项：同一产品有两个版本时列出两项，各项标明其来源，由用户区分；只有完全相同的副本才合并为一行。两步都可以在输入框中键入关键字筛选，筛选对象是列表中显示的文字：中文界面下键入「灯泡」、英文界面下键入
 `lightbulb` 可找到上面第一项；输入的内容本身不能作为选择，只能从筛选后的列表中选择一项。
 
-选定产品后进入发现设备和输入 PoP 的步骤。本版本仅提供本地控制，没有选择连接方式的步骤。
+选定产品后进入发现设备和输入 PoP 的步骤。
 
 **本地发现只列出该产品的设备。** 固件在 mDNS TXT 记录中广播自身的型号（`model`，即
 `esp_rmaker_node_add_model` 设置的值；未设置时广播工程名），集成在握手之前即可读取，并据此从网络上的所有设备中筛选出所选产品的设备，无需用户自行判断。（记录中还有 `type`，即
@@ -180,7 +177,7 @@ Light-A10  [自定义文件: porch.yaml]
 
 - **SDK**：两种 RainMaker SDK 对部分参数的上报不同（`Light Mode` 在 ESP RainMaker 上为
   0～2，在 ESP RainMaker Neo 上为 1～2），而 profile 声明的内容必须与设备上报的完全一致。因此乐鑫内置产品各有两份文件：`classic/fan.yaml` 用于 ESP RainMaker 设备，`neo/fan.yaml` 用于
-  ESP RainMaker Neo 设备。两份文件属于同一个产品（ID 同为 `espressif/fan`，名称相同），产品列表中只有一行「风扇-*」，选中该产品时两份文件都会下载。设备使用哪种 SDK，由其广播的
+  ESP RainMaker Neo 设备。两份文件属于同一个产品（ID 同为 `espressif/fan`，名称相同），产品列表中只有一行「风扇-*」。设备使用哪种 SDK，由其广播的
   mDNS 服务决定：`_esp_local_ctrl._tcp` 或 `_esp_rmaker_ctrl._tcp`。两种设备都会扫描；选中某台设备后，使用该产品中对应其 SDK 的文件进行核对和绑定，即该 SDK 目录下的文件；仓库中的每份文件都位于这两个目录之一。您自己的文件对两种设备都适用，除非您按同样的方式将其放在 `classic/` 或 `neo/` 下。仅为一种 SDK 提供了文件的产品，只列出该 SDK 的设备。
 - **型号**：设备上报的型号必须与产品声明的型号逐字节相同。产品写 `A1` 时仅匹配该型号，同一厂商的两款灯（`A1`、`A2`）即以此区分。`"*"` 也是一个普通型号：乐鑫的参考
   profile 使用该型号，对应固件上报 `*` 的设备。未设置型号的固件上报的是工程名，不会列在这些产品下。
@@ -189,7 +186,7 @@ Light-A10  [自定义文件: porch.yaml]
 
 列表中每行为产品名称、型号和编号，如 `Light-A1-1`、`Light-A1-2`；不显示 node ID、IP 地址、安全等级和 SDK，这些信息无法帮助用户对应到具体设备。每行对应哪种 SDK 由集成内部记录。
 
-**没有广播 `model` 的固件**（不带 `model` TXT 记录的 ESP RainMaker 或 ESP RainMaker Neo 固件）无法从记录判断其所属产品，排在其他设备之后，显示为 `Other device-<n>`，连接后再核对。两种 SDK 的规则相同：记录中带有
+**没有广播 `model` 的固件**（不带 `model` TXT 记录的 ESP RainMaker 或 ESP RainMaker Neo 固件）无法从记录判断其所属产品，排在其他设备之后，显示为 `其他设备-<n>`，连接后再核对。两种 SDK 的规则相同：记录中带有
 `model` 的 ESP RainMaker Neo 设备同样列在其产品下，并按该型号核对。网络上既没有广播该产品型号的设备，也没有未广播型号的设备时，流程结束并说明发现的设备数量。
 
 连接并读取设备配置后，先用配置中的 `info.model` 按同一规则再判定一次——TXT
@@ -197,7 +194,7 @@ Light-A10  [自定义文件: porch.yaml]
 
 Home Assistant 的对话框没有返回按钮，因此每个有上一步的页面底部都有一个下拉框「操作」，选项为「下一步」和「上一步」，默认「下一步」：厂商列表返回导入页，产品列表返回厂商列表，设备列表返回产品列表，PoP 页返回设备列表。从设备列表返回后，再次选择产品时会重新扫描网络。
 
-设备名称以固件上报为准：取 `Name` 参数的值（如在 ESP RainMaker Apps 中修改的「客厅灯」），没有该值时使用设备声明时的名称（如 `Light`）；一个节点有多个设备时使用节点自身的名称。节点未提供任何名称时，使用 mDNS 中广播的名称；两者都没有时显示为 `Other device`，可在设备页修改。名称中不含厂商名（产品来自多家厂商），也不含 node ID。
+设备名称以固件上报为准：取 `Name` 参数的值（如在 ESP RainMaker Apps 中修改的「客厅灯」），没有该值时使用设备声明时的名称（如 `Light`）；一个节点有多个设备时使用节点自身的名称。节点未提供任何名称时，使用 mDNS 中广播的名称；两者都没有时显示为 `其他设备`，可在设备页修改。名称中不含厂商名（产品来自多家厂商），也不含 node ID。
 
 设备页并列显示两类信息：设备在 Home Assistant 中绑定的产品，以及设备自身上报的信息。厂商和型号取所绑定产品的厂商显示名（`vendor_label`，按界面语言取 `vendor_labels` 中的译名）和
 `product_label`——内置 profile 为 `Espressif`（中文界面为「乐鑫」）和 `Lightbulb`——添加时写入，更换产品后重写；设备列表可以按厂商筛选。序列号（node ID）、固件版本（`info.fw_version`）和型号标识则由设备自身上报。固件在 mDNS 中广播过型号时，型号标识取
@@ -225,13 +222,13 @@ scp plug.yaml root@homeassistant:/config/esp_weaver/acme/
 
 ## 修改后如何生效
 
-设备绑定的是**确认时的文件内容**（以内容哈希标识，副本保存在 `.storage`），不是文件路径。之后编辑、删除、替换文件，或仓库发布新版本，都不会自动改变任何设备——这是有意的设计：正常工作的设备不应因其他位置的改动而变化。
+设备绑定的是**确认时的文件内容**（以内容哈希标识，副本保存在 `.storage`），不是文件路径。之后编辑、删除、替换文件，或升级 `esp-weaver-profiles` 包，都不会自动改变任何设备——这是有意的设计：正常工作的设备不应因其他位置的改动而变化。
 
 文件变化后，集成在下列时机重新读取目录并比对：启动、添加设备、打开配置对话框、执行
 `esp_weaver.reload`。发现某个产品的内容与绑定它的设备不一致时，**设置** → **系统** →
 **修复**出现一条「`<label>` 有可用的产品更新」，列出绑定该产品的全部设备。打开后显示每台设备当前的实体数量和更新后的实体数量；确认后，这些设备一并切换到新内容并重载。不确认则不作任何更改。
 
-`esp_weaver.reload` 因此不再直接改变实体，它的作用是：重新读取目录、刷新仓库副本与上述修复提示、重载全部设备（重载后设备仍按各自绑定的内容解析）。三个字段留空即可；填写 `url` 时先下载，再执行同样的操作。**设置** → **工具** → **YAML** → **所有 YAML 配置**触发的是同一个动作。
+`esp_weaver.reload` 因此不再直接改变实体，它的作用是：重新读取目录、刷新上述修复提示、重载全部设备（重载后设备仍按各自绑定的内容解析）。三个字段留空即可；填写 `url` 时先下载，再执行同样的操作。**设置** → **工具** → **YAML** → **所有 YAML 配置**触发的是同一个动作。
 
 常见易错点：
 
@@ -241,27 +238,14 @@ scp plug.yaml root@homeassistant:/config/esp_weaver/acme/
 | 上传时更换了文件名 | 两份文件内容不同时列表里出现两项，都标为「自定义文件」并各附文件名 | 保持文件名不变并勾选替换，或删除旧文件 |
 | **动作**页面中 `overwrite` 未启用字段 | 界面显示为已勾选，实际提交的仍是 `false`，覆盖不会发生并报告文件已存在 | 先打开字段右侧的启用开关，再将取值设为开启；或在 YAML 模式中直接写 `overwrite: true` |
 | 尚无设备时查找 `esp_weaver.reload` | **动作**页面中不存在该动作 | 该动作在首台设备添加后注册，此前须改用上传或直接放置文件 |
-| 设备离线 | 该设备的实体保持原状，不按新内容重建 | 确认设备在线后再次重新加载 |
+| 设备离线 | 设备显示为正在重试设置，实体不可用 | 无需处理：设备响应后 Home Assistant 会按新内容完成设置 |
 
 ## 发布到仓库
 
 面向多个用户的产品 profile 可以通过 pull request 提交到 profile 仓库——GitHub 上的
-[`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles)——用于 ESP RainMaker 设备的文件路径为 `vendors/<厂商>/classic/<产品>.yaml`，用于 ESP RainMaker Neo 设备的为 `vendors/<厂商>/neo/<产品>.yaml`；两种设备都支持的产品在两个目录下各放一份。仓库不接受直接放在 `vendors/<厂商>/` 下的文件。合并后所有用户在添加设备时都能在列表中看到该产品。提交方法和评审要点见该仓库的 README。
+[`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles)——用于 ESP RainMaker 设备的文件路径为 `vendors/<厂商>/classic/<产品>.yaml`，用于 ESP RainMaker Neo 设备的为 `vendors/<厂商>/neo/<产品>.yaml`；两种设备都支持的产品在两个目录下各放一份。仓库不接受直接放在 `vendors/<厂商>/` 下的文件。提交方法、CI 校验（依据[产品 Profile 文件格式](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format_zh.md)）和评审要点见该仓库的 README。
 
-仓库根目录的 `index.json` 列出每个产品的标识、厂商与产品的显示名及译名（`vendor_label`、`vendor_labels`、`product_label`、`product_labels`）、`model`、路径与内容哈希，由仓库自带的工具（`tools/build_index.sh`，基于 `tools/profilelib/`）生成：该工具实现与集成相同的 schema
-和内容哈希，工具接受的文件即集成会列出并加载的文件；所依据的格式规范见仓库的[产品 Profile 文件格式](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format_zh.md)。厂商的 PR 应包含的内容、仓库 CI 的检查项、索引的重新生成方法和评审要点，以该仓库的 README
-为准，此处不重复。集成一侧只获取整份索引，不按型号查询；文件只在选中该产品时下载，之后仅在索引显示其哈希变化时重新下载，并要求每份下载内容的哈希与索引一致。乐鑫自己的产品也在该仓库中（`vendors/espressif/`）维护；集成内置的 `device_profiles/espressif/` 由维护者在修改仓库的同时手动修改并提交。两个仓库的 CI 均不跨仓库同步或比对（包括两份 profile 代码），由维护者使用 `tools/check_shipped_profiles.py` 与
-`tools/check_profile_code_sync.py` 对照本地检出的仓库手动校验。
-
-PR 中的文件可在合并前试用（需开启输入框，见下文）。PR 的 CI（`.github/workflows/profile_index.yml`）在每次 push 时使用该工具为 PR
-的文件生成一份 `index.json`，发布到 `espressif/esp-weaver-profiles` 的 `ci-indexes` 分支下的 `pr-<编号>/index.json`，其中记录
-fork 与所基于的提交；PR 关闭后该目录被删除。集成可以改为读取这份索引：列出该 PR 的产品，仅在选中某个产品时按索引记录的提交下载对应文件，与读取已发布仓库的方式完全相同。CI
-拒绝的文件在表单提交时同样被拒绝，提示信息与 CI 一致。所跟随的 PR 保存在 `.storage/esp_weaver.repository`；每次启动、执行 `esp_weaver.reload`
-和显示列表时都重新读取一次，列表顶部会说明当前读取的 PR 和提交。索引通过 GitHub
-的匿名 API 读取，限额为每小时 60 次，每次读取消耗一次；限额用完后改为读取 raw 文件，可能滞后数分钟。
-
-对应的输入框（在**添加设备**第一步填写 PR 编号，格式为 `123`、`#123` 或 PR 的 URL）在本版本中不显示。该机制仍然保留，由 `const.py` 中的
-`REPOSITORY_SOURCE_FIELD_ENABLED` 开启；开启后，输入框会预填当前跟随的 PR，清空后恢复读取已发布的索引。
+内置产品通过 `esp-weaver-profiles` PyPI 包随集成发布，并在集成升级该包依赖版本时随之更新。在某个 profile 进入正式发布的包之前，用户可以直接将其放到 `<配置目录>/esp_weaver/` 目录中使用（直接复制、在添加流程中上传，或通过 `esp_weaver.reload(url=...)` 下载）。
 
 ## 进阶说明
 
@@ -373,7 +357,7 @@ devices:
 4. **设备类型是否匹配。** 选定产品时写入的日志会列出该产品未声明的设备类型；诊断信息 `profiles.skipped.device_types` 亦然。对照固件代码核对 `type`。
 5. **顶级字段是否正确。** 设备类型须置于 `devices:` 之下，服务类型须置于 `services:` 之下，两者不可互换。
 6. **文件编码。** 文件须为 UTF-8 编码。用 Windows 记事本等按本地代码页另存的文件会被整份拒绝，并在修复中报告 `is not UTF-8 encoded`。
-7. **文件位置。** 放在 `custom_components/esp_weaver/device_profiles/` 下的文件会被读取并列出，但集成升级时会被覆盖，**修复**中会有相应提示；请移至 `<配置目录>/esp_weaver/`。
+7. **文件位置。** 请将自定义文件放在 `<配置目录>/esp_weaver/`。直接放进已安装的 `esp-weaver-profiles` 包目录内的文件会在升级时被覆盖或删除。
 
 ### 部分实体未创建
 

@@ -8,22 +8,22 @@ import logging
 from typing import Any
 from unittest.mock import MagicMock
 
-from homeassistant.components.vacuum import VacuumActivity
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
 import pytest
 
+from custom_components.esp_weaver.const import DOMAIN
 from custom_components.esp_weaver.entity import (
     ESPWeaverBaseEntity,
     command_state,
     reported_member,
     resolve_commands,
 )
-from custom_components.esp_weaver.identity import DOMAIN
 from custom_components.esp_weaver.profiles import DeviceIdentity
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
 from custom_components.esp_weaver.switch import ESPWeaverSwitch
+from homeassistant.components.vacuum import VacuumActivity
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 
 from .conftest import TEST_DEVICE_NAME, TEST_NODE_ID, record_state_writes
 
@@ -255,11 +255,11 @@ class TestEntityAvailability:
 
         assert entity.available is False
 
-    def test_entity_availability_ignores_the_refresh_outcome(
+    def test_entity_unavailable_when_coordinator_update_failed(
         self,
         mock_coordinator: MagicMock,
     ) -> None:
-        """Only the coordinator's own verdict counts, not whether a refresh raised."""
+        """A failed coordinator refresh marks the entity unavailable."""
         mock_coordinator.last_update_success = False
         mock_coordinator.is_available = True
 
@@ -269,7 +269,7 @@ class TestEntityAvailability:
             entity_key="test_key",
         )
 
-        assert entity.available is True
+        assert entity.available is False
 
 
 class TestEntityCoordinatorUpdate:
@@ -388,17 +388,16 @@ class TestCommandState:
 
     def test_an_accepted_command_names_its_state(self) -> None:
         """The plain case."""
-        assert command_state(WANTED, "start", TEST_NODE_ID, "Vacuum") == "cleaning"
+        assert command_state(WANTED, "start", "Vacuum") == "cleaning"
 
     def test_a_command_the_device_never_offered_is_refused(self) -> None:
         """A request that quietly did nothing would look like a dead device."""
         with pytest.raises(ServiceValidationError) as err:
-            command_state({"stop": "idle"}, "start", TEST_NODE_ID, "Vacuum")
+            command_state({"stop": "idle"}, "start", "Vacuum")
 
         assert err.value.translation_key == "command_not_accepted"
         assert err.value.translation_placeholders == {
             "entity": "Vacuum",
-            "node_id": TEST_NODE_ID,
             "command": "start",
             "accepted": "idle",
         }
@@ -406,11 +405,10 @@ class TestCommandState:
     def test_a_device_that_accepts_nothing_says_so(self) -> None:
         """With no list to give, the sentence is one that needs none."""
         with pytest.raises(ServiceValidationError) as err:
-            command_state({}, "start", TEST_NODE_ID, "Vacuum")
+            command_state({}, "start", "Vacuum")
 
         assert err.value.translation_key == "command_not_offered"
         assert err.value.translation_placeholders == {
             "entity": "Vacuum",
-            "node_id": TEST_NODE_ID,
             "command": "start",
         }

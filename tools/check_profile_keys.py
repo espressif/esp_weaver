@@ -25,24 +25,29 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from custom_components.esp_weaver.identity import DOMAIN  # noqa: E402
+from custom_components.esp_weaver.const import DOMAIN  # noqa: E402
 from custom_components.esp_weaver.profiles.loader import (  # noqa: E402
     PROFILE_DIR,
-    SERVICE_LAYER_FILE,
-    builtin_registry,
-    load_service_layer,
     scan_builtin,
 )
-from custom_components.esp_weaver.profiles.product import SOURCE_BUILTIN  # noqa: E402
-from custom_components.esp_weaver.profiles.registry import ProfileRegistry  # noqa: E402
-from custom_components.esp_weaver.profiles.schema import (  # noqa: E402
+from aioespweaver.profiles.loader import (  # noqa: E402
+    SERVICE_LAYER_FILE,
+    load_service_layer,
+)
+from aioespweaver.profiles.product import (  # noqa: E402
+    SOURCE_BUILTIN,
+    ProfileProblem,
+)
+from aioespweaver.profiles.schema import (  # noqa: E402
     DeviceProfile,
     profile_blocks,
 )
 
 
-def profile_keys_by_type() -> dict[tuple[str, str], list[str]]:
-    """Return declared keys grouped by (file, device type).
+def profile_keys_by_type() -> tuple[
+    dict[tuple[str, str], list[str]], list[ProfileProblem]
+]:
+    """Return declared keys grouped by (file, device type) and any load problems.
 
     Every shipped file is read through the integration's own loader, so what
     this lists is exactly what the integration would build.
@@ -51,8 +56,6 @@ def profile_keys_by_type() -> dict[tuple[str, str], list[str]]:
         (SERVICE_LAYER_FILE, profile) for profile in load_service_layer()
     ]
     products, problems = scan_builtin(SOURCE_BUILTIN)
-    for problem in problems:
-        print(f"error: {problem.path.relative_to(PROFILE_DIR)}: {problem.kind}")
     for candidate in products:
         if candidate.content is None or candidate.path is None:
             continue
@@ -65,29 +68,16 @@ def profile_keys_by_type() -> dict[tuple[str, str], list[str]]:
         keys = [entity.key for entity in profile.entities if entity.implemented]
         if keys:
             result[(filename, profile.type)] = keys
-    return result
+    return result, problems
 
 
 def profile_entity_keys() -> frozenset[str]:
     """Return the keys of every entity the shipped profiles can build today.
 
-    One registry per shipped product, since a device is bound to one product;
-    the union is what any registry entry could have come from.
+    Includes every SDK edition (classic and neo) as well as the service layer.
     """
-    keys: set[str] = set()
-    products, _ = scan_builtin(SOURCE_BUILTIN)
-    for candidate in products:
-        registry: ProfileRegistry = builtin_registry(candidate.id)
-        for types, get in (
-            (registry.device_types, registry.get_device),
-            (registry.service_types, registry.get_service),
-        ):
-            for device_type in types:
-                profile = get(device_type)
-                if profile is None:
-                    continue
-                keys.update(e.key for e in profile.entities if e.implemented)
-    return frozenset(keys)
+    declared_by_type, _ = profile_keys_by_type()
+    return frozenset(key for keys in declared_by_type.values() for key in keys)
 
 
 def load_registry_suffixes(path: Path) -> set[str]:
@@ -119,7 +109,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    declared_by_type = profile_keys_by_type()
+    declared_by_type, problems = profile_keys_by_type()
 
     print("=== Keys declared by each profile ===")
     for (filename, device_type), keys in declared_by_type.items():
@@ -145,7 +135,9 @@ def main() -> int:
             for key in keys:
                 print(f"    {key}")
 
-    failed = False
+    failed = bool(problems)
+    for problem in problems:
+        print(f"error: {problem.path.relative_to(PROFILE_DIR)}: {problem.kind}")
     for (filename, device_type), keys in declared_by_type.items():
         repeated = sorted({k for k in keys if keys.count(k) > 1})
         if repeated:

@@ -40,7 +40,7 @@ The process relies on only three mechanisms. Understanding them simplifies troub
 | Development board | One ESP32, ESP32-C3, ESP32-C6, or ESP32-S3 development board and a USB data cable. The Evaluation Hub provides prebuilt firmware for these boards; a board with an on-board RGB LED is recommended so that you can see the light change. For all chips supported by ESP-Weaver, see the [README](../README.md#device-firmware) |
 | Computer | Chrome or Edge installed. Web flashing relies on Web Serial and does not work in other browsers |
 | App | ESP RainMaker Apps, used to provision the board. The "ESP RainMaker Home App" panel on the right of the Evaluation Hub page offers a web app and a phone app: the web app runs in the page and requires no installation; the phone app is downloaded from the **Phone app** tab (Global and China builds are available). Both need an ESP RainMaker account |
-| Home Assistant | 2025.12.5 or later, with any installation method (such as OS or Container) |
+| Home Assistant | 2026.11.0 or later, with any installation method (such as OS or Container) |
 | Network | A 2.4 GHz Wi-Fi network (the provisioning instructions on the Evaluation Hub ask for 2.4 GHz). Home Assistant and the board must be on the same local network segment; the reason is explained below |
 
 ### If you do not have Home Assistant yet
@@ -117,7 +117,7 @@ ESP-Weaver is a custom integration. It is currently not in the default catalog o
 https://github.com/espressif/esp_weaver
 ```
 
-Installation through the Marketplace built into Home Assistant is recommended. The Marketplace is available from Home Assistant 2026.11; the version is shown under **Settings** → **About**. During installation, the Home Assistant host must be able to reach GitHub.
+Installation through the Marketplace built into Home Assistant is recommended. ESP-Weaver needs Home Assistant 2026.11.0 or later; the version is shown under **Settings** → **About**. During installation, the Home Assistant host must be able to reach GitHub.
 
 ### Install through the Marketplace
 
@@ -140,7 +140,7 @@ Installation through the Marketplace built into Home Assistant is recommended. T
 
 ### Other ways to install
 
-Home Assistant versions earlier than 2026.11 have no Marketplace. You can update Home Assistant first, or use one of the following:
+ESP-Weaver can also be installed in one of the following ways:
 
 - **Manual installation**: copy the `custom_components/esp_weaver` directory of the repository into `custom_components/` under the Home Assistant configuration directory, then restart Home Assistant. Detailed instructions and an install script are in the [Installation section of the README](../README.md#installation).
 - **HACS**: if you already use [HACS](https://hacs.xyz/docs/use/), you can also add the repository URL above as a custom repository in HACS, download ESP-Weaver, and restart Home Assistant.
@@ -184,7 +184,7 @@ Two points on this page are prone to error or misreading:
 - **Select "Lightbulb", not "Light".** They are different RainMaker device types. The `led_light` firmware declares the device type `esp.device.lightbulb`, which corresponds to "Lightbulb". Product profiles match device types exactly: with "Light" selected the device is still added, but no light entity is created, only the supporting entities such as reboot and time zone.
 - **The `-*` after the product name is the device model the product is for.** The `*` here is an ordinary model string, not a wildcard: the product profiles built in by Espressif all name `*` and are for devices whose model is `*`; a profile a vendor writes for a specific product names its own model here, for example `F1`.
 
-When versions of the same product exist from several sources, the name is tagged **built-in**, **custom file**, **saved**, or **online**. The online product list comes from GitHub; if Home Assistant cannot reach GitHub, the built-in products still work.
+When versions of the same product exist from several sources, the name is tagged **built-in**, **custom file**, or **saved**. Built-in products come from the `esp-weaver-profiles` PyPI package installed with the integration and work offline.
 
 ### 4. Select device
 
@@ -336,14 +336,14 @@ A device is bound to the version of the product profile that was current when it
 ### The ESP-Weaver integration cannot be found
 
 - After a manual or HACS installation, Home Assistant must be restarted.
-- Make sure the Home Assistant version is 2025.12.5 or later.
+- Make sure the Home Assistant version is 2026.11.0 or later.
 - For a manual installation, make sure the directory layout is `<config directory>/custom_components/esp_weaver/manifest.json`, without an extra nested directory.
 - If adding the repository fails in the Marketplace, make sure the Home Assistant host can reach GitHub. You can also switch the download source under **Download source** in the menu in the upper-right corner of the Marketplace.
 
 ### The product is not in the product list
 
 - Make sure the manufacturer selected on the previous page is **Espressif**.
-- The `led_light` example uses the built-in product "Lightbulb-\*", which does not depend on the network. An incomplete manufacturer or product list usually means that Home Assistant cannot reach GitHub, which only affects online products.
+- The `led_light` example uses the built-in product "Lightbulb-\*", which is installed via the `esp-weaver-profiles` package and does not depend on the network. For custom products, make sure the profile YAML file is placed in `<config>/esp_weaver/` or uploaded on the first step of the setup flow.
 
 ### No devices in the device list
 
@@ -379,12 +379,13 @@ If an action reports that the device could not be reached, ESP-Weaver tried to r
 
 ### Debug logs and diagnostics
 
-If none of the above locates the problem, turn on debug logging for ESP-Weaver. Go to **Settings** → **Tools** → **Actions**, switch to YAML mode, and run:
+If none of the above locates the problem, turn on debug logging for ESP-Weaver. Click **Enable debug logging** on the ESP-Weaver integration page (**Settings** → **Devices & services** → **ESP-Weaver**), or go to **Settings** → **Tools** → **Actions**, switch to YAML mode, and run:
 
 ```yaml
 action: logger.set_level
 data:
   custom_components.esp_weaver: debug
+  aioespweaver: debug
 ```
 
 The setting takes effect immediately and is lost when Home Assistant restarts. View the log under **Settings** → **System** → **Logs**.

@@ -70,7 +70,7 @@ esp_rmaker_node_add_device(node, light_device);
 
 **profile 侧。** 乐鑫内置的 Lightbulb profile 节选如下，注释标出每个字段与固件的关系（三类的含义见下一节）。`Power` 是必需参数，亮度、色相、饱和度、色温和灯光模式都标为 `optional: true`，所以单色灯、调光灯和彩灯共用这一份 profile；`led_light` 没有色温和灯光模式，对应属性被跳过，不影响实体创建：
 
-`custom_components/esp_weaver/device_profiles/espressif/classic/lightbulb.yaml`（节选）：
+profile 仓库中的 `vendors/espressif/classic/lightbulb.yaml`（节选）：
 
 ```yaml
 version: 1                          # HA 侧：格式版本
@@ -107,8 +107,8 @@ devices:
 
 **型号。** 对照上面两段会发现一处不同：`config` 中的型号是 `led_light`，profile 中是 `*`。这台设备仍然能用这份 profile，是因为型号只对在 mDNS 中广播了型号的设备核对：
 
-- 固件不带 `model` TXT 记录时（评估中心的预编译固件即是如此），设备不广播型号，在添加向导中以 **Other device** 列出，添加时不核对型号，`info.model` 的值不产生影响。
-- 固件带 `model` TXT 记录时，没有设置型号的设备广播的是工程名 `led_light`，与 `*` 不同，不会列在内置产品下。此时在 `esp_rmaker_node_init()` 之后加一行 `esp_rmaker_node_add_model(node, "*");`，设备就以 `Lightbulb-*-1` 列出，连接后再用 `info.model` 核对一次。
+- 固件不带 `model` TXT 记录时（评估中心的预编译固件即是如此），设备不广播型号，在添加向导中以 **其他设备** 列出，添加时不核对型号，`info.model` 的值不产生影响。
+- 固件带 `model` TXT 记录时，没有设置型号的设备广播的是工程名 `led_light`，与 `*` 不同，不会列在内置产品下。此时在 `esp_rmaker_node_init()` 之后加一行 `esp_rmaker_node_add_model(node, "*");`，设备就以 `灯泡-*-1` 列出，连接后再用 `info.model` 核对一次。
 
 **结果。** 添加后，Home Assistant 中出现一个 `light` 实体：开关对应 `Power`，亮度对应 `Brightness`（0–100 换算为 0–255），色相与饱和度对应 `Hue`、`Saturation`。设备上另有几个按钮和时区实体，它们来自集成内置的**服务层**（`service_layer.yaml`），对应 `esp.service.system`、`esp.service.time` 等 RainMaker 标准服务，对所有产品生效，产品 profile 不需要、也不应该重复声明。
 
@@ -128,9 +128,9 @@ devices:
 
 运行标准 RainMaker 固件、节点上只有一种标准设备类型的设备不需要：添加时选择乐鑫内置产品即可，`led_light` 即是如此。以下三种情形需要为自己的产品写一份：固件声明了非标准的设备类型；在标准设备上增加了规范之外的参数，或修改了标准参数的名称；一个节点上有多种设备类型（内置产品每个只描述一种）。希望产品以自己的品牌和名称出现在产品列表中时，也需要自己的 profile。可按以下三步开始：
 
-1. **固件侧确定三处。** 调用 `esp_rmaker_node_add_model(node, "F1")` 设置明确的型号，确认每个设备的类型和每个参数的 `name`。不带 `model` TXT 记录的固件不在 mDNS 中广播型号，这类设备在添加向导中以 **Other device** 列出、不核对型号；带这条记录的固件，集成会按型号筛选和核对，所以面向量产的产品请明确设置型号。核对项的完整清单见开发指南的[固件侧核查清单](developing_a_product_profile_zh.md#固件侧核查清单)。
-2. **从内置 profile 复制。** 在 `custom_components/esp_weaver/device_profiles/espressif/classic/`（ESP RainMaker Neo 固件为 `espressif/neo/`）中找到对应设备类型的文件，复制 `devices:` 下的整个 `- type:` 块（节点上每种类型复制一块，整块保留），修改 `vendor`、`product`、`model` 和各 `label`，再按固件调整 `param`，按需增删实体。步骤与注意事项见开发指南的[编写步骤](developing_a_product_profile_zh.md#编写步骤)。
-3. **在 Home Assistant 中验证。** 把文件放到配置目录下的 `esp_weaver/` 文件夹，添加设备时选择该产品，然后打开集成的调试日志，在 **设置** → **系统** → **日志** 中查看是否有被跳过的实体和未声明的设备类型（profile 与设备上报不一致而未创建的实体，不打开调试日志也会记为错误）；不一致时在设备页下载诊断信息，其中 `profiles.reported` 是设备实际上报的设备类型与参数名，`profiles.skipped` 列出每个被跳过的实体和原因。联调顺序与常见问题见开发指南的[部署与联调](developing_a_product_profile_zh.md#部署与联调)。验证通过后，按 [`esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles) 仓库 README 的 [Submitting](https://github.com/espressif/esp-weaver-profiles/blob/main/README.md#submitting) 一节提交 PR，合并后所有用户都可以在产品列表中选择该产品。
+1. **固件侧确定三处。** 调用 `esp_rmaker_node_add_model(node, "F1")` 设置明确的型号，确认每个设备的类型和每个参数的 `name`。不带 `model` TXT 记录的固件不在 mDNS 中广播型号，这类设备在添加向导中以 **其他设备** 列出、不核对型号；带这条记录的固件，集成会按型号筛选和核对，所以面向量产的产品请明确设置型号。核对项的完整清单见开发指南的[固件侧核查清单](developing_a_product_profile_zh.md#固件侧核查清单)。
+2. **从内置 profile 复制。** 在 profile 仓库的 [`vendors/espressif/classic/`](https://github.com/espressif/esp-weaver-profiles/tree/main/vendors/espressif/classic)（ESP RainMaker Neo 固件为 `vendors/espressif/neo/`）中找到对应设备类型的文件，复制 `devices:` 下的整个 `- type:` 块（节点上每种类型复制一块，整块保留），修改 `vendor`、`product`、`model` 和各 `label`，再按固件调整 `param`，按需增删实体。步骤与注意事项见开发指南的[编写步骤](developing_a_product_profile_zh.md#编写步骤)。
+3. **在 Home Assistant 中验证。** 把文件放到配置目录下的 `esp_weaver/` 文件夹，添加设备时选择该产品，然后打开集成的调试日志，在 **设置** → **系统** → **日志** 中查看是否有被跳过的实体和未声明的设备类型（profile 与设备上报不一致而未创建的实体，不打开调试日志也会记为错误）；不一致时在设备页下载诊断信息，其中 `profiles.reported` 是设备实际上报的设备类型与参数名，`profiles.skipped` 列出每个被跳过的实体和原因。联调顺序与常见问题见开发指南的[部署与联调](developing_a_product_profile_zh.md#部署与联调)。验证通过后，按 [`esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles) 仓库 README 的 [Submitting](https://github.com/espressif/esp-weaver-profiles/blob/main/README.md#submitting) 一节提交 PR，合并并随 `esp-weaver-profiles` 发布新版本、且集成更新依赖版本后，所有用户即可内置选用该产品（此前也可直接放入 `<配置目录>/esp_weaver/` 使用）。
 
 ## ESP RainMaker Neo 固件
 

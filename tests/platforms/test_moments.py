@@ -6,18 +6,20 @@
 
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
-from homeassistant.core import HomeAssistant
-from homeassistant.util import dt as dt_util
+from aioespweaver.managers.property_manager import WriteOutcome
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
 import pytest
 
 from custom_components.esp_weaver.date import ESPWeaverDate
 from custom_components.esp_weaver.datetime import ESPWeaverDateTime
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
 from custom_components.esp_weaver.time import ESPWeaverTime
-from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
+from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID, record_state_writes
 
 DEVICE = "Schedule"
 
@@ -320,3 +322,34 @@ class TestValueFollowsTheDevice:
 
         assert entity.native_value != shown
         assert entity.native_value == wanted
+
+    @pytest.mark.parametrize(("cls", "platform", "data_type", "first", "second"), CASES)
+    async def test_a_refused_write_keeps_the_previous_value(
+        self,
+        hass: HomeAssistant,
+        coordinator: MagicMock,
+        cls: type,
+        platform: str,
+        data_type: str,
+        first: Any,
+        second: Any,
+    ) -> None:
+        """An unconfirmed write must not replace the shown moment."""
+        entity = cls(
+            coordinator,
+            _binding(platform, "Moment", data_type),
+            TEST_DEVICE_NAME,
+            report={"Moment": first},
+        )
+        entity.hass = hass
+        entity.entity_id = f"{platform}.test"
+        shown = entity.native_value
+        wanted = entity._parse(second)
+        writes = record_state_writes(entity)
+        coordinator.api.set_params = AsyncMock(return_value=WriteOutcome.REFUSED)
+
+        with pytest.raises(HomeAssistantError):
+            await entity.async_set_value(wanted)
+
+        assert entity.native_value == shown
+        writes.assert_not_called()

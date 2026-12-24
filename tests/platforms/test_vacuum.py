@@ -7,14 +7,14 @@
 from typing import Any
 from unittest.mock import MagicMock
 
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
+import pytest
+
+from custom_components.esp_weaver.vacuum import ESPWeaverVacuum
 from homeassistant.components.vacuum import VacuumActivity, VacuumEntityFeature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-import pytest
-
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
-from custom_components.esp_weaver.vacuum import ESPWeaverVacuum
 from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID
 
 DEVICE = "Vacuum"

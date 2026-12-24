@@ -5,15 +5,17 @@
 """Tests for the profile-driven select platform."""
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
-from homeassistant.core import HomeAssistant
+from aioespweaver.managers.property_manager import WriteOutcome
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
 import pytest
 
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
 from custom_components.esp_weaver.select import ESPWeaverSelect
-from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID, record_state_writes
 
 DEVICE = "Washer"
 PARAM = "Mode"
@@ -103,3 +105,21 @@ class TestSelectWrites:
             TEST_NODE_ID, {DEVICE: {PARAM: "Quick"}}
         )
         assert entity.current_option == "Quick"
+
+    async def test_refused_option_keeps_current_selection(
+        self, hass: HomeAssistant, coordinator: MagicMock
+    ) -> None:
+        """A refused option must not replace the current selection."""
+        entity = ESPWeaverSelect(
+            coordinator, _binding(), TEST_DEVICE_NAME, report={PARAM: "Wool"}
+        )
+        entity.hass = hass
+        entity.entity_id = "select.test"
+        writes = record_state_writes(entity)
+        coordinator.api.set_params = AsyncMock(return_value=WriteOutcome.REFUSED)
+
+        with pytest.raises(HomeAssistantError):
+            await entity.async_select_option("Quick")
+
+        assert entity.current_option == "Wool"
+        writes.assert_not_called()

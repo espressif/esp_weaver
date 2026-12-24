@@ -6,8 +6,8 @@ Thank you for your interest in contributing to ESP-Weaver. This document provide
 
 ### Prerequisites
 
-- Python 3.13.2 or higher
-- Home Assistant Core 2025.12.5 or higher
+- Python 3.14.2 or higher
+- Home Assistant Core 2026.11.0 or higher
 - An ESP device running ESP RainMaker or ESP RainMaker Neo firmware with local control (see the README, section "Device Firmware")
 
 ### Development Setup
@@ -19,7 +19,7 @@ Thank you for your interest in contributing to ESP-Weaver. This document provide
    cd esp_weaver
    ```
 
-2. Create a virtual environment and install the test and lint dependencies. `requirements_test.txt` is the single list; it installs Home Assistant through `pytest-homeassistant-custom-component`:
+2. Create a virtual environment and install the test and lint dependencies. `requirements_test.txt` is the single list; it installs Home Assistant through `pytest-homeassistant`:
 
    ```bash
    python3 -m venv .venv
@@ -27,9 +27,7 @@ Thank you for your interest in contributing to ESP-Weaver. This document provide
    pip install -r requirements_test.txt
    ```
 
-   Cloud control is not supported in this release (`CLOUD_CONTROL_ENABLED` is
-   False); the tests mock the `esp-rainmaker-cli` subprocess, so nothing beyond
-   `requirements_test.txt` is needed.
+   Nothing beyond `requirements_test.txt` is needed.
 
 3. Run the tests to verify the setup:
 
@@ -51,7 +49,7 @@ Thank you for your interest in contributing to ESP-Weaver. This document provide
 
 ## Code Style
 
-The checks below are what CI runs, plus the two comparisons with the profile repository (the last two lines) that maintainers run manually; the versions are pinned in `requirements_test.txt`. Run them all before pushing:
+The checks below are what CI runs; the versions are pinned in `requirements_test.txt`. Run them all before pushing:
 
 ```bash
 ruff format custom_components tests tools
@@ -59,31 +57,27 @@ ruff check custom_components tests tools
 mypy custom_components/esp_weaver tests
 pylint custom_components/esp_weaver
 codespell
-yamllint .gitlab-ci.yml .github custom_components/esp_weaver/quality_scale.yaml custom_components/esp_weaver/device_profiles
+yamllint .gitlab-ci.yml .github custom_components/esp_weaver/quality_scale.yaml
 python tools/check_profile_keys.py
-python tools/check_shipped_profiles.py --repository ../esp-weaver-profiles   # with a checkout of the profile repository; --sync copies it over
-python tools/check_profile_code_sync.py --repository ../esp-weaver-profiles  # same checkout; --sync copies the profile code over
 ```
 
-`iot/local_ctrl/` is excluded from ruff, mypy and pylint in `pyproject.toml`;
-pylint runs over the integration only.
+Pylint runs over the integration only.
 
-The test suite has to stay above 95% line coverage, and the config flow (`config_flow.py` and the `flows/` package) at 100%:
+The test suite has to stay above 95% line coverage, and the config flow (`flows/`) at 100%:
 
 ```bash
 pytest tests/ --cov=custom_components/esp_weaver --cov-fail-under=95
-pytest tests/ -k config_flow --cov=custom_components.esp_weaver.config_flow --cov=custom_components.esp_weaver.flows --cov-fail-under=100
+pytest tests/ -k config_flow --cov=custom_components/esp_weaver/flows --cov-fail-under=100
 ```
 
 ### Style Guidelines
 
 - Follow the Home Assistant core conventions; `pyproject.toml` carries the same ruff, mypy and pylint configuration
-- Type hints on every function; mypy runs with the strict settings of `pyproject.toml` over the package, `iot/local_ctrl/` excepted
+- Type hints on every function; mypy runs with the strict settings of `pyproject.toml` over the package
 - Docstrings on every public function and class, one sentence stating what it does
 - Lines under 88 characters
 - `async`/`await` for all I/O; blocking calls go through `hass.async_add_executor_job`. Ruff's `ASYNC` rules fail the build on a blocking call inside a coroutine
-- `iot/` must not import `homeassistant`: it talks to its host through the `IotHost` protocol in `iot/host.py`, which `helpers/host.py` implements
-- `iot/local_ctrl/` is derived from the esp-idf `esp_local_ctrl` tooling and kept in its style; it is excluded from the lint and coverage gates
+- Anything that talks to a device, and the profile logic that does not need Home Assistant, belongs in the `aioespweaver` library, not here; the integration hands the library its host through `HomeAssistantHost` in `helpers/host.py`
 
 ## Change Process
 
@@ -101,26 +95,27 @@ request; the next mirror run carries it to GitHub.
 
 Product profiles are not in this repository. They are maintained in the profile
 repository, [`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles), whose README describes how to
-submit one and how its `index.json` is kept current. The version 1 profile
-logic exists twice: `custom_components/esp_weaver/profiles/` here, and
-`tools/profilelib/` in that repository, whose own `tools/build_index.sh`
-runs it with PyYAML and voluptuous alone. Keep the modules here (`index`,
-and what it imports: `schema`, `product`) free of Home Assistant - a test
-checks it - and keep the two copies identical: edit both, or copy this
-repository's over with the tool below. No CI compares the copies (or the
-shipped profiles) across the two repositories: they merge independently,
-and maintainers run the comparisons below manually against a local checkout
-of the profile repository before merging a change that touches both.
+submit one. Both Espressif's reference products (`vendors/espressif/`, under
+`classic/` and `neo/`) and contributed vendor profiles reach the integration
+through the `esp-weaver-profiles` PyPI package. The service layer
+(`service_layer.yaml`) maps the services the RainMaker SDKs define whatever the
+product is; no vendor writes one, and it ships inside the `aioespweaver`
+library (`aioespweaver/profiles/data/`), released with the SDK support it
+follows.
 
-Espressif's products are also maintained in that repository (`vendors/espressif/`). The
-integration ships a copy under
-`custom_components/esp_weaver/device_profiles/espressif/`; maintainers update
-that copy when the repository changes (commit and merge as usual). From this
-repository's root, with a checkout of the profile repository beside it:
+The profile logic that needs no Home Assistant - the schema, the content
+hash, binding and transforms - and everything that talks to a device is the
+`aioespweaver` library, which the profile repository's CI also uses to
+validate profiles.
+
+`manifest.json` pins both to one release each, and `requirements_test.txt`
+pins the same (a test holds them together). A change that needs a new
+library or new built-in profiles is therefore two steps: release the
+package, then raise the pin here, in both files. To work on either alongside
+the integration, install the checkout over the release:
 
 ```bash
-python tools/check_shipped_profiles.py --repository ../esp-weaver-profiles   # compare; --sync copies it over
-python tools/check_profile_code_sync.py --repository ../esp-weaver-profiles  # compare the code copies; --sync copies them over
+pip install -e ../aioespweaver -e ../esp-weaver-profiles
 ```
 
 CI also runs `tools/check_profile_keys.py` so no device type declares the

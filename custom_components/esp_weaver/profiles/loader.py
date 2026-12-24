@@ -2,192 +2,51 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Reads product profiles off disk: the ones shipped, and the vendor's own.
+"""Says where product profiles are read from: the ones shipped, and the vendor's own.
 
-The integration's ``device_profiles/`` holds the service layer and Espressif's
-products; vendors' go anywhere under ``<config>/esp_weaver/``. Each file
-names its own vendor and product; where it sits says nothing, except that a
-``classic`` or ``neo`` directory says which RainMaker SDK it is for.
+The ``esp-weaver-profiles`` package holds the built-in products, and
+``aioespweaver`` the service layer; vendors' own go anywhere under
+``<config>/esp_weaver/``. Reading the files is the library's
+(``aioespweaver.profiles.loader``).
 """
 
 import logging
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
+
+from aioespweaver.profiles.loader import load_service_layer, scan_directory
+from aioespweaver.profiles.product import (
+    SOURCE_BUILTIN,
+    ProductCandidate,
+    ProfileProblem,
+)
+from aioespweaver.profiles.registry import ProfileRegistry
+from aioespweaver.profiles.schema import ProfileError, profile_blocks
+import esp_weaver_profiles
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 
-from ..identity import DOMAIN
-from .product import SOURCE_BUILTIN, ProductCandidate, ProfileProblem
-from .registry import ProfileRegistry
-from .schema import (
-    YAML_SUFFIXES,
-    DeviceProfile,
-    ProfileError,
-    Validator,
-    parse_profile,
-    parse_profile_text,
-    profile_blocks,
-    validate_profile,
-    validate_service_layer,
-)
+from ..const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-PROFILE_DIR: Final[Path] = Path(__file__).parent.parent / "device_profiles"
+# The built-in products, one directory per vendor.
+PROFILE_DIR: Final[Path] = esp_weaver_profiles.VENDORS_DIR
 
-# The service layer: every RainMaker node's services, mapped once so that no
-# product has to restate them.
-SERVICE_LAYER_FILE: Final[str] = "service_layer.yaml"
-
-# The vendor whose products ship with the integration.
+# The vendor whose reference products ship with the integration.
 BUILTIN_VENDOR: Final[str] = "espressif"
 
 # The directory under the configuration folder that holds the vendor's own.
 CUSTOM_PROFILE_DIR: Final[str] = DOMAIN
 
-PROBLEM_INVALID: Final[str] = "invalid"
-PROBLEM_MISPLACED: Final[str] = "misplaced"
-
 # Prefix of every repair about a profile file, so a load can clear its own.
 ISSUE_PREFIX: Final[str] = "profile_file_"
 
 
-def read_profile_file(
-    path: Path, shown: str | None = None, validator: Validator = validate_profile
-) -> dict[str, Any]:
-    """Parse and validate a single profile file. Blocking.
-
-    Raises:
-        ProfileError: The file cannot be read, parsed or validated.
-    """
-    name = shown or path.name
-    try:
-        raw = path.read_text(encoding="utf-8")
-    except OSError as err:
-        raise ProfileError(f"Cannot read profile {name}: {err}") from err
-    except UnicodeDecodeError as err:
-        # The shipped profiles carry comments in Chinese, so a copy re-saved by
-        # an editor that defaults to a local codepage is a likely mistake.
-        raise ProfileError(
-            f"Profile {name} is not UTF-8 encoded: {err}. Re-save the file as UTF-8."
-        ) from err
-
-    return parse_profile_text(raw, name, validator)
-
-
-def _yaml_files(directory: Path) -> list[Path]:
-    """Return the YAML files under a directory, recursively, in path order. Blocking."""
-    try:
-        if not directory.is_dir():
-            return []
-        return sorted(
-            p
-            for p in directory.rglob("*")
-            if p.is_file()
-            and p.suffix in YAML_SUFFIXES
-            # A leading dot is an editor's backup or the importer's temporary
-            # file, never a profile someone meant to offer.
-            and not p.name.startswith(".")
-        )
-    except OSError as err:
-        _LOGGER.error("Cannot list profiles in %s: %s", directory, err)
-        return []
-
-
-def _load_product(
-    path: Path,
-    root: Path,
-    source: str,
-    problems: list[ProfileProblem],
-) -> ProductCandidate | None:
-    """Read one file as a product, recording a problem instead of raising.
-
-    One unusable file costs only the product it is; an exception here would
-    fail every device's setup.
-    """
-    shown = str(path.relative_to(root))
-    try:
-        raw = path.read_text(encoding="utf-8")
-    except OSError as err:
-        detail = f"Cannot read profile {shown}: {err}"
-        _LOGGER.error("%s", detail)
-        problems.append(ProfileProblem(kind=PROBLEM_INVALID, path=path, detail=detail))
-        return None
-    except UnicodeDecodeError as err:
-        detail = (
-            f"Profile {shown} is not UTF-8 encoded: {err}. Re-save the file as UTF-8."
-        )
-        _LOGGER.error("%s", detail)
-        problems.append(ProfileProblem(kind=PROBLEM_INVALID, path=path, detail=detail))
-        return None
-
-    try:
-        parsed = parse_profile(raw, shown)
-    except ProfileError as err:
-        _LOGGER.error("%s", err)
-        problems.append(
-            ProfileProblem(kind=PROBLEM_INVALID, path=path, detail=str(err))
-        )
-        return None
-    except Exception:  # pylint: disable=broad-exception-caught
-        _LOGGER.exception("Unexpected failure reading profile %s", shown)
-        problems.append(
-            ProfileProblem(
-                kind=PROBLEM_INVALID,
-                path=path,
-                detail=f"Could not read profile {shown}; see the log for details.",
-            )
-        )
-        return None
-
-    return ProductCandidate.from_parsed(
-        parsed, path=path, location=shown, source=source
-    )
-
-
-def load_service_layer() -> list[DeviceProfile]:
-    """Read the built-in service layer. Blocking.
-
-    Raises:
-        ProfileError: The shipped file is unreadable (a packaging fault).
-    """
-    validated = read_profile_file(
-        PROFILE_DIR / SERVICE_LAYER_FILE, validator=validate_service_layer
-    )
-    _, services = profile_blocks(validated, SERVICE_LAYER_FILE)
-    return services
-
-
 def scan_builtin(source: str) -> tuple[list[ProductCandidate], list[ProfileProblem]]:
-    """Read the products shipped with the integration. Blocking.
-
-    A file a vendor left under ``device_profiles/`` works, and is flagged:
-    an upgrade deletes it.
-    """
-    products: list[ProductCandidate] = []
-    problems: list[ProfileProblem] = []
-
-    for path in _yaml_files(PROFILE_DIR):
-        if path == PROFILE_DIR / SERVICE_LAYER_FILE:
-            continue
-        loaded = _load_product(path, PROFILE_DIR, source, problems)
-        if loaded is None:
-            continue
-        products.append(loaded)
-        if loaded.vendor != BUILTIN_VENDOR:
-            _LOGGER.warning(
-                "Profile %s sits in %s and is being offered from there, but "
-                "updating ESP-Weaver replaces that directory and will delete it. "
-                "Move it to the %s directory in your Home Assistant configuration "
-                "folder to keep it",
-                path.relative_to(PROFILE_DIR),
-                PROFILE_DIR,
-                CUSTOM_PROFILE_DIR,
-            )
-            problems.append(ProfileProblem(kind=PROBLEM_MISPLACED, path=path))
-
-    return products, problems
+    """Read the built-in products shipped in ``esp-weaver-profiles``. Blocking."""
+    return scan_directory(PROFILE_DIR, source)
 
 
 def builtin_registry(product: str) -> ProfileRegistry:
@@ -220,13 +79,7 @@ def scan_local(
 ) -> tuple[list[ProductCandidate], list[ProfileProblem]]:
     """Read the vendor's own products from the configuration directory. Blocking."""
     _prepare_custom_dir(custom_dir)
-    products: list[ProductCandidate] = []
-    problems: list[ProfileProblem] = []
-    for path in _yaml_files(custom_dir):
-        loaded = _load_product(path, custom_dir, source, problems)
-        if loaded is not None:
-            products.append(loaded)
-    return products, problems
+    return scan_directory(custom_dir, source)
 
 
 @callback
@@ -254,6 +107,5 @@ def sync_file_issues(hass: HomeAssistant, problems: list[ProfileProblem]) -> Non
                 "filename": problem.filename,
                 "directory": str(problem.path.parent),
                 "detail": problem.detail,
-                "custom_dir": CUSTOM_PROFILE_DIR,
             },
         )

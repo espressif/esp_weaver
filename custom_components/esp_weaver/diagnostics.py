@@ -8,14 +8,7 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any, Final
 
-from homeassistant.const import CONF_HOST, CONF_PASSWORD
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.device_registry import DeviceEntry
-
-from .const import CONF_CUSTOM_POP, CONF_NODE_ID
-from .helpers.ha_types import ESPConfigEntry
-from .iot.specs.keys import (
+from aioespweaver.specs.keys import (
     KEY_HW_VERSION,
     KEY_IDENTIFIERS,
     KEY_IP,
@@ -26,17 +19,25 @@ from .iot.specs.keys import (
     KEY_POP,
     KEY_SW_VERSION,
 )
+
+from homeassistant.const import CONF_HOST, CONF_PASSWORD
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_registry import AnyDeviceEntry, ChildDeviceEntry
+
+from .const import CONF_CUSTOM_POP, CONF_NODE_ID
+from .coordinator import ESPConfigEntry
 from .profiles import (
     CUSTOM_PROFILE_DIR,
-    ProfileBinding,
     ProfileMissingError,
     async_get_catalog,
     async_registry_for_entry,
+    binding_of,
     build_preview,
 )
 
 if TYPE_CHECKING:
-    from .iot.client.device_api import ESPWeaverApi
+    from aioespweaver.client.device_api import ESPWeaverApi
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ REDACTED_MAC: Final = "REDACTED_MAC"
 _MAC_PATTERN = re.compile(r"^([0-9A-Fa-f]{2}[:\-]){5}[0-9A-Fa-f]{2}$")
 
 # Keys whose value never leaves the device. Matched as substrings, so each
-# entry covers the compound names firmware and the cloud spell it with.
+# entry covers the compound names firmware spells it with.
 SECRET_KEYS: Final[frozenset[str]] = frozenset(
     {
         CONF_CUSTOM_POP,
@@ -115,7 +116,7 @@ def redact(value: Any) -> Any:
     return result
 
 
-def _get_redacted_device_data(api: "ESPWeaverApi", node_id: str) -> dict[str, Any]:
+def _get_redacted_device_data(api: ESPWeaverApi, node_id: str) -> dict[str, Any]:
     """Return everything the API layer holds about one node, redacted."""
     if not (device_data := api.get_device_data(node_id)):
         return {}
@@ -125,7 +126,7 @@ def _get_redacted_device_data(api: "ESPWeaverApi", node_id: str) -> dict[str, An
 async def _get_profile_preview(
     hass: HomeAssistant,
     entry: ESPConfigEntry,
-    api: "ESPWeaverApi",
+    api: ESPWeaverApi,
     node_id: str,
 ) -> dict[str, Any]:
     """Rerun the resolution the entities were built from, so a bug report shows it."""
@@ -164,7 +165,7 @@ async def _get_profile_files(
     The profile folder is named relative to the configuration directory.
     """
     catalog = await async_get_catalog(hass)
-    binding = ProfileBinding.from_entry(entry)
+    binding = binding_of(entry)
     return {
         "profile_files": {
             "custom_dir": CUSTOM_PROFILE_DIR,
@@ -183,7 +184,7 @@ async def _get_profile_files(
 async def _async_node_details(
     hass: HomeAssistant,
     entry: ESPConfigEntry,
-    api: "ESPWeaverApi",
+    api: ESPWeaverApi,
     node_id: str,
 ) -> dict[str, Any]:
     """Return the sections about the node itself, shared by both reports."""
@@ -217,7 +218,6 @@ async def async_get_config_entry_diagnostics(
     diagnostics_data["api_status"] = {
         "device_registered": api.get_device(node_id) is not None,
         "device_available": await api.is_device_available_async(node_id),
-        "discovery_completed": api.is_discovery_completed(node_id),
     }
     diagnostics_data.update(await _async_node_details(hass, entry, api, node_id))
 
@@ -227,26 +227,32 @@ async def async_get_config_entry_diagnostics(
 async def async_get_device_diagnostics(
     hass: HomeAssistant,
     entry: ESPConfigEntry,
-    device: DeviceEntry,
+    device: AnyDeviceEntry,
 ) -> dict[str, Any]:
     """Return diagnostics for one device, as downloaded from its page."""
     coordinator = entry.runtime_data
     node_id = entry.data[CONF_NODE_ID]
 
-    diagnostics_data: dict[str, Any] = {
-        "device": {
-            KEY_NAME: device.name,
+    details: dict[str, Any] = {KEY_NAME: device.name}
+    # A part of a device, which is a registry entry of its own, has no
+    # hardware of its own to describe.
+    if not isinstance(device, ChildDeviceEntry):
+        details |= {
             KEY_MODEL: device.model,
             KEY_MANUFACTURER: device.manufacturer,
             KEY_SW_VERSION: device.sw_version,
             KEY_HW_VERSION: device.hw_version,
-            KEY_IDENTIFIERS: [_redact_identifier(i) for i in device.identifiers],
-        },
+        }
+    details[KEY_IDENTIFIERS] = [_redact_identifier(i) for i in device.identifiers]
+
+    diagnostics_data: dict[str, Any] = {
+        "device": details,
         "entry": {
             "title": entry.title,
             CONF_NODE_ID: node_id,
         },
     }
+    diagnostics_data.update(await _get_profile_files(hass, entry))
 
     api = coordinator.api
     diagnostics_data["connectivity"] = {

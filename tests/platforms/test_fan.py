@@ -7,13 +7,13 @@
 from typing import Any
 from unittest.mock import MagicMock
 
-from homeassistant.components.fan import FanEntityFeature
-from homeassistant.core import HomeAssistant
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
 import pytest
 
 from custom_components.esp_weaver.fan import ESPWeaverFan
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
+from homeassistant.components.fan import FanEntityFeature
+from homeassistant.core import HomeAssistant
 from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID
 
 DEVICE = "Fan"
@@ -309,3 +309,17 @@ class TestFanWrites:
         coordinator.api.set_params.assert_awaited_once_with(
             TEST_NODE_ID, {DEVICE: {POWER: False}}
         )
+
+    @pytest.mark.parametrize("bad_speed", [float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_speed_report_is_ignored(
+        self, coordinator: MagicMock, bad_speed: float
+    ) -> None:
+        """A NaN or infinite speed from firmware does not crash report adoption."""
+        entity = _entity(
+            coordinator,
+            attributes=_attributes(lowest=1),
+            report={POWER: True, SPEED: 3},
+        )
+
+        assert entity._apply_report({SPEED: bad_speed}) is False
+        assert entity.percentage == 60

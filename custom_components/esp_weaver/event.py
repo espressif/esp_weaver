@@ -6,13 +6,12 @@
 
 from collections.abc import Mapping
 import logging
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.event import EventDeviceClass, EventEntity
 from homeassistant.const import Platform
 
-from .entity import ESPWeaverBindingEntity
-from .helpers.discovery import binding_platform_setup
+from .entity import ESPWeaverBindingEntity, binding_platform_setup
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,6 +32,7 @@ class ESPWeaverEvent(ESPWeaverBindingEntity, EventEntity):
 
     _device_class_enum = EventDeviceClass
 
+    @override
     def _configure(self) -> None:
         """Set up the event entity."""
         binding = self._binding
@@ -43,11 +43,13 @@ class ESPWeaverEvent(ESPWeaverBindingEntity, EventEntity):
         # do not fire it.
         self._seeded = False
 
+    @override
     def _seed(self, report: Mapping[str, Any] | None) -> None:
         """Remember the held value without announcing it."""
         super()._seed(report)
         self._seeded = True
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Fire an event when the device reports something new."""
         if not self._mentions(ATTR_EVENT_TYPE, reported):
@@ -55,7 +57,7 @@ class ESPWeaverEvent(ESPWeaverBindingEntity, EventEntity):
             # value would fire again on the next read.
             return False
 
-        value = self._read(ATTR_EVENT_TYPE, reported)
+        value = self._binding.read(ATTR_EVENT_TYPE, reported)
         if not isinstance(value, str) or not value:
             # Cleared: the next report is a fresh happening, whatever it says.
             self._reported = None

@@ -5,7 +5,7 @@
 """ESP-Weaver number entity, driven entirely by device profiles."""
 
 import logging
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.const import Platform, UnitOfPressure
@@ -13,10 +13,9 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util.unit_conversion import PressureConverter
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
-from .entity import ESPWeaverBindingEntity
-from .helpers.discovery import binding_platform_setup
-from .helpers.thresholds import threshold_value
-from .identity import DOMAIN
+from .const import DOMAIN
+from .entity import ESPWeaverBindingEntity, binding_platform_setup
+from .helpers.thresholds import as_float, threshold_value
 from .profiles import THRESHOLD_END_MIN, EntityBinding
 
 _LOGGER = logging.getLogger(__name__)
@@ -60,6 +59,7 @@ class ESPWeaverNumber(ESPWeaverBindingEntity, NumberEntity):
 
     _attr_mode = NumberMode.BOX
 
+    @override
     def _configure(self) -> None:
         """Set up the number."""
         binding = self._binding
@@ -108,15 +108,15 @@ class ESPWeaverNumber(ESPWeaverBindingEntity, NumberEntity):
             return value
         return _from_inhg(value, self._pressure_unit)
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Adopt the value the device reported for this parameter."""
-        value = self._read(ATTR_VALUE, reported)
+        value = self._binding.read(ATTR_VALUE, reported)
         if value is None:
             return False
 
-        try:
-            native = self._to_display(float(value))
-        except (TypeError, ValueError):
+        numeric = as_float(value)
+        if numeric is None:
             _LOGGER.warning(
                 "Device %s reported a non-numeric %s: %r",
                 self._node_id,
@@ -125,12 +125,15 @@ class ESPWeaverNumber(ESPWeaverBindingEntity, NumberEntity):
             )
             return False
 
+        native = self._to_display(numeric)
+
         if native == self._attr_native_value:
             return False
 
         self._attr_native_value = native
         return True
 
+    @override
     async def async_set_native_value(self, value: float) -> None:
         """Send a new value to the device.
 
@@ -141,8 +144,9 @@ class ESPWeaverNumber(ESPWeaverBindingEntity, NumberEntity):
         """
         self._reject_crossed_thresholds(value)
 
+        await self._write(self._to_device(value), ATTR_VALUE)
         self._attr_native_value = value
-        await self._write_optimistic(self._to_device(value), ATTR_VALUE)
+        self.async_write_ha_state()
 
     def _reject_crossed_thresholds(self, value: float) -> None:
         """Refuse a minimum above its maximum, or a maximum below its minimum."""

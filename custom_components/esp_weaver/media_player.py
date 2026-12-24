@@ -4,7 +4,7 @@
 
 """ESP-Weaver media player entity, driven entirely by device profiles."""
 
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
@@ -17,10 +17,10 @@ from homeassistant.const import Platform
 from .entity import (
     ATTR_STATE,
     ESPWeaverCompositeEntity,
+    binding_platform_setup,
     command_state,
     resolve_commands,
 )
-from .helpers.discovery import binding_platform_setup
 
 # Writes are HTTP requests the ESP32 takes best one at a time.
 PARALLEL_UPDATES: Final = 1
@@ -61,6 +61,7 @@ class ESPWeaverMediaPlayer(ESPWeaverCompositeEntity, MediaPlayerEntity):
 
     _device_class_enum = MediaPlayerDeviceClass
 
+    @override
     def _configure(self) -> None:
         """Set up the media player."""
         binding = self._binding
@@ -94,6 +95,7 @@ class ESPWeaverMediaPlayer(ESPWeaverCompositeEntity, MediaPlayerEntity):
             features |= CONTROL_FEATURES[action]
         return features
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Adopt a report, noting a playback state Home Assistant has no name for."""
         return self._apply_checked(
@@ -101,6 +103,7 @@ class ESPWeaverMediaPlayer(ESPWeaverCompositeEntity, MediaPlayerEntity):
         )
 
     @property
+    @override
     def state(self) -> MediaPlayerState | None:
         """Return what the player is doing, with power taking precedence."""
         if self._has(ATTR_STATE) and not self._values.get(ATTR_STATE):
@@ -113,11 +116,13 @@ class ESPWeaverMediaPlayer(ESPWeaverCompositeEntity, MediaPlayerEntity):
         return MediaPlayerState.ON
 
     @property
+    @override
     def volume_level(self) -> float | None:
         """Return the volume from 0 to 1, if the device has one."""
         return self._value(ATTR_VOLUME, float)
 
     @property
+    @override
     def is_volume_muted(self) -> bool | None:
         """Return True if muted, if the device can be muted at all."""
         if not self._has(ATTR_MUTE):
@@ -125,58 +130,69 @@ class ESPWeaverMediaPlayer(ESPWeaverCompositeEntity, MediaPlayerEntity):
         return self._value(ATTR_MUTE, bool)
 
     @property
+    @override
     def source(self) -> str | None:
         """Return the selected input, if the device has one."""
         return self._value(ATTR_SOURCE, str)
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the player on."""
         await self._apply({ATTR_STATE: True})
 
+    @override
     async def async_turn_off(self) -> None:
         """Turn the player off."""
         await self._apply({ATTR_STATE: False})
 
+    @override
     async def async_set_volume_level(self, volume: float) -> None:
         """Set the volume."""
         await self._apply({ATTR_VOLUME: volume})
 
+    @override
     async def async_mute_volume(self, mute: bool) -> None:
         """Mute or unmute."""
         await self._apply({ATTR_MUTE: mute})
 
+    @override
     async def async_select_source(self, source: str) -> None:
         """Switch to another input."""
         await self._apply({ATTR_SOURCE: source})
 
     async def _control(self, action: str) -> None:
         """Send one transport command, spelled the way the device wants it."""
-        value = command_state(self._controls, action, self._node_id, self._binding.name)
+        value = command_state(self._controls, action, self._binding.name)
+        await self._write(value, ATTR_MEDIA_CONTROL)
 
-        # Adopt the resulting state now: the device answers on another
-        # parameter, and a local node is only read once a minute.
+        # Adopt the resulting state once confirmed: the device answers on
+        # another parameter, and a local node is only read once a minute.
         result = CONTROL_RESULTS.get(action)
         if result is not None and self._has(ATTR_MEDIA_STATE):
             self._values[ATTR_MEDIA_STATE] = result.value
+            self.async_write_ha_state()
 
-        await self._write_optimistic(value, ATTR_MEDIA_CONTROL)
-
+    @override
     async def async_media_play(self) -> None:
         """Start playback."""
         await self._control("play")
 
+    @override
     async def async_media_pause(self) -> None:
         """Pause playback."""
         await self._control("pause")
 
+    @override
     async def async_media_stop(self) -> None:
         """Stop playback."""
         await self._control("stop")
 
+    @override
     async def async_media_next_track(self) -> None:
         """Skip to the next track."""
         await self._control("next")
 
+    @override
     async def async_media_previous_track(self) -> None:
         """Go back to the previous track."""
         await self._control("previous")

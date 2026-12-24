@@ -6,8 +6,10 @@
 
 import asyncio
 import contextlib
+from datetime import date, datetime
+from decimal import Decimal
 import logging
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -17,6 +19,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import Platform
 from homeassistant.core import Event, EventStateChangedData, callback
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.typing import StateType
 
 from .const import (
     ALERT_KIND_LEVEL,
@@ -25,9 +28,8 @@ from .const import (
     THRESHOLD_ALERT_HIGH,
     THRESHOLD_ALERT_LOW,
 )
-from .entity import ESPWeaverBindingEntity
+from .entity import ESPWeaverBindingEntity, binding_platform_setup
 from .helpers.binding_types import state_class_of
-from .helpers.discovery import binding_platform_setup
 from .helpers.templating import render_template
 from .helpers.thresholds import as_float, threshold_entity_id, threshold_value
 from .helpers.translations import async_common_messages
@@ -47,6 +49,7 @@ class ESPWeaverSensor(ESPWeaverBindingEntity, SensorEntity):
 
     _device_class_enum = SensorDeviceClass
 
+    @override
     def _configure(self) -> None:
         """Set up the sensor."""
         binding = self._binding
@@ -86,7 +89,8 @@ class ESPWeaverSensor(ESPWeaverBindingEntity, SensorEntity):
         self._live = False
 
     @property
-    def native_value(self) -> Any:
+    @override
+    def native_value(self) -> StateType | date | datetime | Decimal:
         """Return the reading, unless a companion parameter overrides it."""
         for name, when in self._overrides:
             value = self._extra.get(name)
@@ -94,7 +98,7 @@ class ESPWeaverSensor(ESPWeaverBindingEntity, SensorEntity):
                 return self._listed(when[value])
         return self._listed(self._reading)
 
-    def _listed(self, value: Any) -> Any:
+    def _listed(self, value: Any) -> StateType:
         """Reduce a value an enum sensor cannot represent to unknown.
 
         Home Assistant raises on one, taking the platform down; firmware does
@@ -103,7 +107,8 @@ class ESPWeaverSensor(ESPWeaverBindingEntity, SensorEntity):
         """
         options = self.options
         if options is None or value is None or value in options:
-            return value
+            reading: StateType = value
+            return reading
 
         if value not in self._unlisted:
             self._unlisted.add(value)
@@ -116,6 +121,7 @@ class ESPWeaverSensor(ESPWeaverBindingEntity, SensorEntity):
             )
         return None
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Start acting on reports, judging the seeded state too."""
         await super().async_added_to_hass()
@@ -124,6 +130,7 @@ class ESPWeaverSensor(ESPWeaverBindingEntity, SensorEntity):
         self._check_thresholds()
         self._schedule_auto_reset(self._reading)
 
+    @override
     async def async_will_remove_from_hass(self) -> None:
         """Drop anything still in flight when the entity goes away."""
         self._live = False
@@ -132,10 +139,15 @@ class ESPWeaverSensor(ESPWeaverBindingEntity, SensorEntity):
         self._unwatch_threshold_numbers()
         await super().async_will_remove_from_hass()
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Adopt the reading and any companion parameters the report carries."""
-        changed = self._adopt(self._detail, reported, self._extra)
-        value = None if self._primary is None else self._read(self._primary, reported)
+        changed = self._binding.adopt(self._detail, reported, self._extra)
+        value = (
+            None
+            if self._primary is None
+            else self._binding.read(self._primary, reported)
+        )
 
         if value is not None:
             # Restarted even when the value repeats, so a second gesture of the
@@ -175,9 +187,12 @@ class ESPWeaverSensor(ESPWeaverBindingEntity, SensorEntity):
     async def _reset_after(self, delay: float, resting: Any) -> None:
         """Wait out the display duration, then return to the resting value."""
         await asyncio.sleep(delay)
-        self._auto_reset_task = None
+        if self._auto_reset_task is asyncio.current_task():
+            self._auto_reset_task = None
         if self._live and self._reading != resting:
             self._reading = resting
+            self._check_thresholds()
+            self._raise_or_clear_alert()
             self.async_write_ha_state()
 
     def _cancel_auto_reset(self) -> None:
@@ -237,7 +252,7 @@ class ESPWeaverSensor(ESPWeaverBindingEntity, SensorEntity):
         try:
             title = render_template(body.title, fields)
             message = render_template(body.message, fields)
-        except (KeyError, ValueError):
+        except KeyError, ValueError:
             _LOGGER.error(
                 "Profile entity %r declares an alert message with an unknown "
                 "placeholder; known ones are %s",

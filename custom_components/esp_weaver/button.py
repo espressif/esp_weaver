@@ -4,13 +4,12 @@
 
 """ESP-Weaver button entity, driven entirely by device profiles."""
 
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
 from homeassistant.const import Platform
 
-from .entity import ESPWeaverBindingEntity
-from .helpers.discovery import binding_platform_setup
+from .entity import ESPWeaverBindingEntity, binding_platform_setup
 
 # Writes are HTTP requests the ESP32 takes best one at a time.
 PARALLEL_UPDATES: Final = 1
@@ -24,10 +23,12 @@ class ESPWeaverButton(ESPWeaverBindingEntity, ButtonEntity):
 
     _device_class_enum = ButtonDeviceClass
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Ignore reports: a button has no state to adopt."""
         return False
 
+    @override
     async def async_press(self) -> None:
         """Ask the device to perform the action."""
         await self._write(True)

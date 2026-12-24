@@ -2,38 +2,98 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Home Assistant, as the device layer sees it: the shipped ``IotHost``."""
+"""Home Assistant, as the device layer sees it: the shipped ``IotHost``.
+
+With what it stands on: finding a node's config entry, and handing a
+node's report to the entities built for it.
+
+Invariant set by the config flow: ``entry.unique_id`` and
+``entry.data[CONF_NODE_ID]`` are the same node id string. Lookups use
+``unique_id`` (Home Assistant's identity for the entry). Do not add a second
+lookup that keys only on ``CONF_NODE_ID``.
+"""
 
 import asyncio
 from collections.abc import Coroutine
 import logging
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any
+
+from aioespweaver import ResolvedBinding, entity_unique_id
+from zeroconf import Zeroconf
 
 from homeassistant.components import zeroconf
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from zeroconf import Zeroconf
-from zeroconf.asyncio import AsyncZeroconf
 
-from ..identity import entity_unique_id
-from ..iot.host import ResolvedBinding
-from .entries import active_entries, entry_for_node
+from ..const import DOMAIN
 from .signals import (
     signal_binding_discovered,
     signal_binding_removed,
-    signal_connection_error,
-    signal_connection_made,
+    signal_params_update,
 )
+
+if TYPE_CHECKING:
+    from ..coordinator import ESPConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
-_T = TypeVar("_T")
+
+# States in which an entry is using the shared device API: set up, or in the
+# middle of setting up. Not SETUP_RETRY or SETUP_ERROR, whose entries hold
+# nothing, and not a disabled or unloaded entry.
+_ACTIVE_STATES = frozenset(
+    {ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS}
+)
+
+
+def entry_for_node(hass: HomeAssistant, node_id: str) -> ESPConfigEntry | None:
+    """Return the config entry whose unique id is ``node_id``, if any."""
+    return next(
+        (
+            entry
+            for entry in hass.config_entries.async_entries(DOMAIN)
+            if entry.unique_id == node_id
+        ),
+        None,
+    )
+
+
+def active_entries(hass: HomeAssistant) -> list[ESPConfigEntry]:
+    """Return the entries that are set up or setting up.
+
+    What the device layer may act on: an announcement from the node of an
+    unloaded or disabled entry has no coordinator to reach, and opening a
+    session to it would only leak one.
+    """
+    return [
+        entry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.state in _ACTIVE_STATES
+    ]
+
+
+@callback
+def fire_property_events(
+    hass: HomeAssistant,
+    node_id: str,
+    params_data: dict[str, Any],
+) -> None:
+    """Forward a device's report, as sent, to the entities built from its profile.
+
+    Over the dispatcher, not the event bus: a report every poll for every node
+    would otherwise reach the recorder and every websocket client.
+    """
+    if not params_data:
+        return
+
+    async_dispatcher_send(hass, signal_params_update(node_id), params_data)
 
 
 class HomeAssistantHost:
-    """Implements :class:`~..iot.host.IotHost` over a running Home Assistant."""
+    """Implements :class:`aioespweaver.host.IotHost` over a running Home Assistant."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         """Wrap the instance the device layer is to run in."""
@@ -44,17 +104,13 @@ class HomeAssistantHost:
         """The Home Assistant event loop."""
         return self._hass.loop
 
-    def create_task(self, coro: Coroutine[Any, Any, _T]) -> asyncio.Task[_T]:
+    def create_task[_T](self, coro: Coroutine[Any, Any, _T]) -> asyncio.Task[_T]:
         """Run a coroutine as a task Home Assistant tracks and cancels on stop."""
         return self._hass.async_create_task(coro)
 
     async def zeroconf(self) -> Zeroconf:
         """Return the Zeroconf instance Home Assistant shares between integrations."""
         return await zeroconf.async_get_instance(self._hass)
-
-    async def async_zeroconf(self) -> AsyncZeroconf:
-        """Return the shared Zeroconf instance in its asyncio form."""
-        return await zeroconf.async_get_async_instance(self._hass)
 
     def configured_node_ids(self) -> set[str]:
         """Return the node id of every entry that is set up or setting up.
@@ -100,14 +156,27 @@ class HomeAssistantHost:
         return removed
 
     @callback
-    def connection_made(self, node_id: str) -> None:
-        """Tell the node's coordinator that a session to the node is up."""
-        async_dispatcher_send(self._hass, signal_connection_made(node_id))
+    def awaited_node_seen(self, node_id: str, ip: str, port: int) -> bool:
+        """Set a node's entry up now, if it was waiting for the node to answer.
 
-    @callback
-    def connection_lost(self, node_id: str) -> None:
-        """Tell the node's coordinator that its client has lost the connection."""
-        async_dispatcher_send(self._hass, signal_connection_error(node_id))
+        Home Assistant tries such an entry again at growing intervals, ten
+        minutes apart in the end. The node announcing itself says it is back,
+        so its entry is set up at once, at the address it announced.
+        """
+        entry = entry_for_node(self._hass, node_id)
+        if entry is None or entry.state is not ConfigEntryState.SETUP_RETRY:
+            return False
+
+        _LOGGER.info(
+            "Node %s announced itself at %s:%s; setting %s up now",
+            node_id,
+            ip,
+            port,
+            entry.title,
+        )
+        self.address_seen(node_id, ip, port)
+        self._hass.config_entries.async_schedule_reload(entry.entry_id)
+        return True
 
     @callback
     def address_seen(self, node_id: str, ip: str, port: int) -> None:

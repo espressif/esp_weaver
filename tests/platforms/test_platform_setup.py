@@ -12,21 +12,21 @@ from importlib import import_module
 from typing import Any
 from unittest.mock import MagicMock
 
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_platform
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from aioespweaver.profiles.registry import ProfileRegistry
+from aioespweaver.profiles.resolver import resolve_bindings
+from aioespweaver.profiles.schema import (
+    IMPLEMENTED_PLATFORMS,
+    DeviceProfile,
+    validate_profile,
+)
 import pytest
 
 from custom_components.esp_weaver.const import CONF_NODE_ID, PLATFORMS
 from custom_components.esp_weaver.helpers.signals import signal_binding_discovered
 from custom_components.esp_weaver.profiles import EntityBinding
-from custom_components.esp_weaver.profiles.registry import ProfileRegistry
-from custom_components.esp_weaver.profiles.resolver import resolve_bindings
-from custom_components.esp_weaver.profiles.schema import (
-    IMPLEMENTED_PLATFORMS,
-    DeviceProfile,
-    validate_profile,
-)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_platform
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from tests.conftest import TEST_NODE_ID, AddedEntities, shipped_registry
 
 # Values a parameter has to already hold for the resolver to decide anything

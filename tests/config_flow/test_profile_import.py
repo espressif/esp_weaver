@@ -21,18 +21,12 @@ from unittest.mock import AsyncMock, patch
 
 from aiohttp import FormData
 from aiohttp.test_utils import TestClient
-from homeassistant.components import file_upload
-from homeassistant.config_entries import SOURCE_USER
-from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.setup import async_setup_component
-from homeassistant.util.ulid import ulid_hex
 import pytest
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
-from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import ClientSessionGenerator
 import yaml
 
+from custom_components.esp_weaver.const import DOMAIN
 from custom_components.esp_weaver.flows.const import (
     ABORT_NO_DEVICES,
     ERROR_PROFILE_IMPORT_FAILED,
@@ -40,23 +34,26 @@ from custom_components.esp_weaver.flows.const import (
     FIELD_OVERWRITE,
     FIELD_PROFILE,
     FIELD_PROFILE_FILE,
-    FIELD_REPOSITORY_SOURCE,
     FIELD_VENDOR,
     NAV_ACTION_BACK,
     PROFILE_IMPORT_ERRORS,
     STEP_PROFILE_SELECT,
     STEP_PROFILE_VENDOR,
 )
-from custom_components.esp_weaver.identity import DOMAIN
+from custom_components.esp_weaver.profiles.download import MAX_PROFILE_SIZE
 from custom_components.esp_weaver.profiles.importer import (
-    MAX_PROFILE_SIZE,
     async_import_profile,
     async_save_profile,
     raw_url,
 )
 from custom_components.esp_weaver.profiles.loader import CUSTOM_PROFILE_DIR, scan_local
-from custom_components.esp_weaver.profiles.mirror import async_get_mirror
-from tests.github_fake import product_doc, serve_ref
+from homeassistant.components import file_upload
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.setup import async_setup_component
+from homeassistant.util.ulid import ulid_hex
 
 URL = "https://example.com/profiles/acme_valve.yaml"
 
@@ -645,44 +642,6 @@ class TestUploadStep:
         await _import(hass, {FIELD_PROFILE_FILE: file_id})
 
         assert not browser.directory(file_id).exists()
-
-    @pytest.mark.usefixtures("repository_source_offered")
-    async def test_an_upload_and_a_repository_ref_together(
-        self, hass: HomeAssistant, browser: Browser, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """Both fields take effect: the file is saved and the ref followed."""
-        serve_ref(aioclient_mock, product_doc())
-        file_id = await browser.upload("acme.yaml", _body())
-
-        result = await _import(
-            hass,
-            {FIELD_PROFILE_FILE: file_id, FIELD_REPOSITORY_SOURCE: "123"},
-        )
-
-        assert result["step_id"] == STEP_PROFILE_VENDOR
-        assert Path(hass.config.path(CUSTOM_PROFILE_DIR, "acme.yaml")).is_file()
-        assert (await async_get_mirror(hass)).source == "#123"
-
-    @pytest.mark.usefixtures("repository_source_offered")
-    async def test_a_source_already_followed_is_not_read_again(
-        self, hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """Typing the same pull request twice costs one read, not two."""
-        serve_ref(aioclient_mock, product_doc())
-        await _import(hass, {FIELD_REPOSITORY_SOURCE: "123"})
-        reads = aioclient_mock.call_count
-
-        with patch(
-            "custom_components.esp_weaver.flows.flow.async_refresh_catalog",
-            new_callable=AsyncMock,
-        ) as refresh:
-            result = await _import(hass, {FIELD_REPOSITORY_SOURCE: "#123"})
-
-        assert result["step_id"] == STEP_PROFILE_VENDOR
-        refresh.assert_not_awaited()
-        assert (await async_get_mirror(hass)).source == "#123"
-        # The vendor step reads the copy; the user step asked for nothing.
-        assert aioclient_mock.call_count >= reads
 
     async def test_going_back_and_on_without_a_file_reports_no_import(
         self, hass: HomeAssistant, browser: Browser

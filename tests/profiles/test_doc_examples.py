@@ -19,10 +19,9 @@ example Home Assistant automations) and are left alone.
 from pathlib import Path
 import re
 
+from aioespweaver.profiles.schema import validate_profile
 import pytest
 import yaml
-
-from custom_components.esp_weaver.profiles.schema import validate_profile
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 YAML_BLOCK = re.compile(r"```yaml\n(.*?)```", re.DOTALL)

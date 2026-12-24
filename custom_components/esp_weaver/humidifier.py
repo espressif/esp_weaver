@@ -5,7 +5,7 @@
 """ESP-Weaver humidifier entity, driven entirely by device profiles."""
 
 import logging
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.humidifier import (
     HumidifierDeviceClass,
@@ -14,8 +14,7 @@ from homeassistant.components.humidifier import (
 )
 from homeassistant.const import Platform
 
-from .entity import ATTR_STATE, ESPWeaverPoweredEntity
-from .helpers.discovery import binding_platform_setup
+from .entity import ATTR_STATE, ESPWeaverPoweredEntity, binding_platform_setup
 from .profiles import EntityBinding
 
 _LOGGER = logging.getLogger(__name__)
@@ -38,6 +37,7 @@ class ESPWeaverHumidifier(ESPWeaverPoweredEntity, HumidifierEntity):
 
     _device_class_enum = HumidifierDeviceClass
 
+    @override
     def _configure(self) -> None:
         """Set up the humidifier."""
         binding = self._binding
@@ -71,32 +71,39 @@ class ESPWeaverHumidifier(ESPWeaverPoweredEntity, HumidifierEntity):
         self._attr_supported_features = HumidifierEntityFeature.MODES
 
     @property
+    @override
     def target_humidity(self) -> float | None:
         """Return the setpoint, if the device has one."""
         return self._value(ATTR_TARGET_HUMIDITY, float)
 
     @property
+    @override
     def current_humidity(self) -> float | None:
         """Return the humidity the device is measuring, if it reports one."""
         return self._value(ATTR_CURRENT_HUMIDITY, float)
 
     @property
+    @override
     def mode(self) -> str | None:
         """Return the mode the device is in, if it has modes."""
         return self._value(ATTR_MODE, str)
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Start the humidifier."""
         await self._apply({ATTR_STATE: True})
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Stop the humidifier."""
         await self._apply({ATTR_STATE: False})
 
+    @override
     async def async_set_humidity(self, humidity: int) -> None:
         """Move the setpoint."""
         await self._apply({ATTR_TARGET_HUMIDITY: humidity})
 
+    @override
     async def async_set_mode(self, mode: str) -> None:
         """Change the mode."""
         await self._apply({ATTR_MODE: mode})

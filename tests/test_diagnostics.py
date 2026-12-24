@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-from homeassistant.core import HomeAssistant
 import pytest
 
 from custom_components.esp_weaver.const import CONF_CUSTOM_POP
@@ -20,6 +19,8 @@ from custom_components.esp_weaver.diagnostics import (
     redact,
 )
 from custom_components.esp_weaver.profiles.loader import CUSTOM_PROFILE_DIR
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import ChildDeviceEntry
 
 from .conftest import (
     NODE_PRODUCT,
@@ -198,7 +199,6 @@ class TestConfigEntryDiagnostics:
 
         mock_esp_api.devices = {TEST_NODE_ID: {"ip": TEST_HOST}}
         mock_esp_api.is_device_available_async = AsyncMock(return_value=True)
-        mock_esp_api.is_discovery_completed = MagicMock(return_value=True)
         mock_esp_api.get_device_data = MagicMock(return_value={"test": "data"})
 
         result = await async_get_config_entry_diagnostics(hass, entry)
@@ -215,12 +215,8 @@ class TestConfigEntryDiagnostics:
         assert "device_available" in result["api_status"], (
             "Expected 'device_available' key in API status"
         )
-        assert "discovery_completed" in result["api_status"], (
-            "Expected 'discovery_completed' key in API status"
-        )
         assert result["api_status"]["device_registered"] is True
         assert result["api_status"]["device_available"] is True
-        assert result["api_status"]["discovery_completed"] is True
 
     async def test_diagnostics_with_pop_redacted(
         self,
@@ -237,7 +233,6 @@ class TestConfigEntryDiagnostics:
 
         mock_esp_api.devices = {TEST_NODE_ID: {}}
         mock_esp_api.is_device_available_async = AsyncMock(return_value=True)
-        mock_esp_api.is_discovery_completed = MagicMock(return_value=True)
         mock_esp_api.get_device_data = MagicMock(return_value={})
 
         result = await async_get_config_entry_diagnostics(hass, entry)
@@ -369,6 +364,7 @@ class TestDeviceDiagnostics:
 
         assert "device" in result
         assert "entry" in result
+        assert "profile_files" in result
         assert result["device"]["name"] == TEST_DEVICE_NAME
 
         # Verify device data is returned
@@ -378,6 +374,30 @@ class TestDeviceDiagnostics:
         assert "***" in result["device_data"]["ip"], (
             "Expected IP to be redacted with ***"
         )
+
+    async def test_a_part_of_a_device_is_described_without_hardware(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry_data: dict[str, Any],
+        mock_coordinator: MagicMock,
+        mock_esp_api: MagicMock,
+    ) -> None:
+        """A child entry has no model or versions, and reading them fails."""
+        entry = create_mock_config_entry(mock_config_entry_data)
+        entry.runtime_data = mock_coordinator
+        mock_coordinator.api = mock_esp_api
+        mock_esp_api.devices = {}
+        mock_esp_api.is_device_available_async = AsyncMock(return_value=True)
+        mock_esp_api.get_device_data = MagicMock(return_value={})
+        part = ChildDeviceEntry(
+            config_entry_id=entry.entry_id,
+            parent_device_id="parent",
+            name="Outlet 2",
+        )
+
+        result = await async_get_device_diagnostics(hass, entry, part)
+
+        assert result["device"] == {"name": "Outlet 2", "identifiers": []}
 
     async def test_device_diagnostics_includes_profile_preview(
         self,

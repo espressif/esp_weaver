@@ -8,9 +8,9 @@ from datetime import UTC, date, datetime, time, tzinfo
 import logging
 from typing import Any
 
-from homeassistant.util import dt as dt_util
+from aioespweaver.once import log_once
 
-from .once import log_once
+from homeassistant.util import dt as dt_util
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ def parse_datetime(value: Any) -> datetime | None:
     if isinstance(value, (int, float)):
         try:
             return datetime.fromtimestamp(float(value), UTC)
-        except (OverflowError, OSError, ValueError):
+        except OverflowError, OSError, ValueError:
             # An unset clock reports something outside the range a date holds.
             _report(value, "datetime")
             return None

@@ -4,7 +4,7 @@
 
 """ESP-Weaver lawn mower entity, driven entirely by device profiles."""
 
-from typing import Final
+from typing import Final, override
 
 from homeassistant.components.lawn_mower import (
     LawnMowerActivity,
@@ -13,8 +13,7 @@ from homeassistant.components.lawn_mower import (
 )
 from homeassistant.const import Platform
 
-from .entity import ATTR_ACTIVITY, ESPWeaverActivityEntity
-from .helpers.discovery import binding_platform_setup
+from .entity import ATTR_ACTIVITY, ESPWeaverActivityEntity, binding_platform_setup
 
 # Writes are HTTP requests the ESP32 takes best one at a time.
 PARALLEL_UPDATES: Final = 1
@@ -34,6 +33,7 @@ class ESPWeaverLawnMower(ESPWeaverActivityEntity, LawnMowerEntity):
     the three buttons are writes to it.
     """
 
+    @override
     def _configure(self) -> None:
         """Set up the lawn mower."""
         self._bind_commands(
@@ -47,18 +47,22 @@ class ESPWeaverLawnMower(ESPWeaverActivityEntity, LawnMowerEntity):
         return self._command_features(COMMANDS, LawnMowerEntityFeature(0))
 
     @property
+    @override
     def activity(self) -> LawnMowerActivity | None:
         """Return what the mower is doing."""
         return self._reported(LawnMowerActivity)
 
+    @override
     async def async_start_mowing(self) -> None:
         """Start mowing."""
         await self._command("start_mowing")
 
+    @override
     async def async_pause(self) -> None:
         """Pause mowing."""
         await self._command("pause")
 
+    @override
     async def async_dock(self) -> None:
         """Send the mower back to its dock."""
         await self._command("dock")

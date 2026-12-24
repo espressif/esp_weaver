@@ -8,10 +8,36 @@ from collections.abc import Generator
 from contextlib import contextmanager
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aiohttp import ClientError
+from aioespweaver.exceptions import DeviceConnectionError
+from aioespweaver.specs.protocols import PROTOCOL_CLASSIC, PROTOCOL_NEO
+import probatio
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, MockUser
+import yaml
+
+from custom_components import esp_weaver
+from custom_components.esp_weaver import (
+    _async_release_owner,
+    _get_or_create_api,
+    async_setup,
+    async_setup_entry,
+    async_unload_entry,
+)
+from custom_components.esp_weaver.const import CONF_NODE_ID, CONF_PROTOCOL, DOMAIN
+from custom_components.esp_weaver.data import DomainData, domain_data
+from custom_components.esp_weaver.intents import INTENT_NUMBER_SET_VALUE
+from custom_components.esp_weaver.profiles import DeviceIdentity
+from custom_components.esp_weaver.services import (
+    ATTR_FILE,
+    ATTR_FILENAME,
+    ATTR_OVERWRITE,
+    ATTR_PROFILES,
+    ATTR_URL,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, SERVICE_RELOAD
 from homeassistant.core import Context, HomeAssistant
@@ -23,40 +49,6 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import device_registry as dr, intent
 from homeassistant.helpers.update_coordinator import UpdateFailed
-import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, MockUser
-import voluptuous as vol
-import yaml
-
-from custom_components import esp_weaver
-from custom_components.esp_weaver import (
-    ATTR_FILE,
-    ATTR_FILENAME,
-    ATTR_OVERWRITE,
-    ATTR_PROFILES,
-    ATTR_URL,
-    _cleanup_integration,
-    _get_or_create_api,
-    _get_or_create_cli_client,
-    _setup_cloud_device,
-    async_setup,
-    async_setup_entry,
-    async_unload_entry,
-)
-from custom_components.esp_weaver.const import (
-    CONF_CONNECTION_MODE,
-    CONF_NODE_ID,
-    CONF_PROTOCOL,
-)
-from custom_components.esp_weaver.data import DomainData, domain_data
-from custom_components.esp_weaver.identity import DOMAIN
-from custom_components.esp_weaver.intents import INTENT_NUMBER_SET_VALUE
-from custom_components.esp_weaver.iot.specs.keys import CONNECTION_MODE_LOCAL
-from custom_components.esp_weaver.iot.specs.protocols import (
-    PROTOCOL_CLASSIC,
-    PROTOCOL_NEO,
-)
-from custom_components.esp_weaver.profiles import DeviceIdentity
 
 from .conftest import (
     NODE_PRODUCT_LABEL,
@@ -67,6 +59,20 @@ from .conftest import (
     create_mock_config_entry,
     node_binding_options,
 )
+
+# What a node answers a read with: enough of a config to say what it is made of.
+NODE_PROPERTIES: list[dict[str, Any]] = [
+    {
+        "name": "config",
+        "value": json.dumps(
+            {
+                "node_id": TEST_NODE_ID,
+                "devices": [{"name": "Switch", "type": "esp.device.switch"}],
+            }
+        ).encode(),
+    },
+    {"name": "params", "value": json.dumps({"Switch": {"Power": True}}).encode()},
+]
 
 # What the bound product claims the node is, for the setup helpers called directly.
 IDENTITY = DeviceIdentity(
@@ -87,8 +93,15 @@ def setup_entry_patches(
     mock_esp_api: MagicMock,
     mock_coordinator: MagicMock,
     mock_event_dispatcher: MagicMock,
-) -> Generator[None]:
-    """Provide common patches for setup entry tests."""
+) -> Generator[SimpleNamespace]:
+    """Provide common patches for setup entry tests.
+
+    The node answers its read, unless the test has said what it answers.
+    Yields the stand-ins for forwarding the platforms (``forward``) and for
+    the device registry entry (``register_device``).
+    """
+    if mock_esp_api.read_properties.return_value == []:
+        mock_esp_api.read_properties.return_value = NODE_PROPERTIES
     with (
         patch(
             "custom_components.esp_weaver._get_or_create_api",
@@ -99,18 +112,15 @@ def setup_entry_patches(
             "custom_components.esp_weaver.ESPDataUpdateCoordinator",
             return_value=mock_coordinator,
         ),
-        patch(
-            "custom_components.esp_weaver.helpers.event_dispatcher.create_event_dispatcher",
-            return_value=mock_event_dispatcher,
-        ),
         patch.object(
             hass.config_entries,
             "async_forward_entry_setups",
             new_callable=AsyncMock,
-        ),
-        patch("custom_components.esp_weaver._register_device"),  # Skip device registry
+        ) as forward,
+        # Skip device registry
+        patch("custom_components.esp_weaver._register_device") as register_device,
     ):
-        yield
+        yield SimpleNamespace(forward=forward, register_device=register_device)
 
 
 class TestSetupEntry:
@@ -130,40 +140,55 @@ class TestSetupEntry:
         with setup_entry_patches(
             hass, mock_esp_api, mock_coordinator, mock_event_dispatcher
         ):
-            result = await async_setup_entry(hass, entry)
+            await async_setup_entry(hass, entry)
 
-            assert result is True
             assert entry.runtime_data == mock_coordinator
 
-    async def test_setup_refreshes_the_repository_copy_once_in_the_background(
+    async def test_the_entities_are_announced_once_the_platforms_listen(
         self,
         hass: HomeAssistant,
         mock_config_entry_data: dict[str, Any],
         mock_esp_api: MagicMock,
         mock_coordinator: MagicMock,
         mock_event_dispatcher: MagicMock,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Setup does not wait on the network; the first entry starts one refresh."""
-        refreshed = AsyncMock(return_value=MagicMock(name="refreshed catalog"))
-        monkeypatch.setattr(esp_weaver, "async_refresh_catalog", refreshed)
-        synced = MagicMock()
-        monkeypatch.setattr(esp_weaver, "async_sync_binding_issues", synced)
+        """Read first, then the platforms, then the announcement, then a refresh.
+
+        Nothing replays the announcement, so it has to follow the platforms;
+        and it is made from what setup already read, not from a second read.
+        """
+        entry = create_mock_config_entry(mock_config_entry_data)
+        order: list[str] = []
+
+        def record(step: str, result: Any = None) -> Any:
+            def step_taken(*_: Any, **__: Any) -> Any:
+                order.append(step)
+                return result
+
+            return step_taken
+
+        mock_esp_api.register_device = AsyncMock(side_effect=record("connect", True))
+        mock_esp_api.parse_and_discover_entities = AsyncMock(
+            side_effect=record("announce")
+        )
+        mock_coordinator.async_config_entry_first_refresh = AsyncMock(
+            side_effect=record("refresh")
+        )
 
         with setup_entry_patches(
             hass, mock_esp_api, mock_coordinator, mock_event_dispatcher
-        ):
-            for node_id in ("node-a", "node-b"):
-                entry = create_mock_config_entry(
-                    {**mock_config_entry_data, CONF_NODE_ID: node_id}
-                )
-                assert await async_setup_entry(hass, entry) is True
-            await hass.async_block_till_done()
+        ) as patched:
+            patched.forward.side_effect = record("forward")
+            await async_setup_entry(hass, entry)
 
-        refreshed.assert_awaited_once_with(hass, online=True)
-        # Once per setup for the offline catalog, once more after the refresh.
-        assert synced.call_count == 3
-        assert refreshed.return_value in [c.args[1] for c in synced.call_args_list]
+        assert order == ["connect", "forward", "announce", "refresh"]
+        mock_esp_api.register_device.assert_awaited_once_with(
+            TEST_NODE_ID, TEST_HOST, TEST_PORT, process_properties=False
+        )
+        mock_esp_api.read_properties.assert_awaited_once_with(TEST_NODE_ID)
+        mock_esp_api.parse_and_discover_entities.assert_awaited_once_with(
+            TEST_NODE_ID, NODE_PROPERTIES
+        )
 
     @pytest.mark.parametrize(
         ("options", "reason"),
@@ -204,30 +229,6 @@ class TestSetupEntry:
         assert caught.value.translation_key == reason
         assert entry.runtime_data is None
 
-    async def test_setup_entry_device_timeout(
-        self,
-        hass: HomeAssistant,
-        mock_config_entry_data: dict[str, Any],
-        mock_esp_api: MagicMock,
-        mock_coordinator: MagicMock,
-        mock_event_dispatcher: MagicMock,
-    ) -> None:
-        """Test setup continues even when device connection times out."""
-        entry = create_mock_config_entry(mock_config_entry_data)
-
-        # Simulate device timeout
-        mock_esp_api.register_device = AsyncMock(side_effect=TimeoutError())
-
-        with setup_entry_patches(
-            hass, mock_esp_api, mock_coordinator, mock_event_dispatcher
-        ):
-            # Should still return True even on timeout
-            result = await async_setup_entry(hass, entry)
-
-            assert result is True
-            # Verify register_device was called and raised TimeoutError
-            mock_esp_api.register_device.assert_called_once()
-
 
 class TestUnloadEntry:
     """Test async_unload_entry."""
@@ -259,9 +260,8 @@ class TestUnloadEntry:
                 return_value=[entry],
             ),
         ):
-            result = await async_unload_entry(hass, entry)
+            await async_unload_entry(hass, entry)
 
-            assert result is True
             mock_esp_api.unregister_device.assert_awaited_once_with(TEST_NODE_ID)
             mock_coordinator.async_shutdown.assert_awaited_once()
 
@@ -271,19 +271,23 @@ class TestUnloadEntry:
         mock_config_entry_data: dict[str, Any],
         mock_coordinator: MagicMock,
     ) -> None:
-        """Test unload fails when platform unload fails."""
+        """A platform that does not unload stops the teardown where it is."""
         entry = create_mock_config_entry(mock_config_entry_data)
         entry.runtime_data = mock_coordinator
 
-        with patch.object(
-            hass.config_entries,
-            "async_unload_platforms",
-            new_callable=AsyncMock,
-            return_value=False,
+        with (
+            patch.object(
+                hass.config_entries,
+                "async_unload_platforms",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            pytest.raises(ConfigEntryError),
         ):
-            result = await async_unload_entry(hass, entry)
+            await async_unload_entry(hass, entry)
 
-            assert result is False
+        # The entities are still there, so what they read has to be as well.
+        mock_coordinator.async_shutdown.assert_not_called()
 
 
 class TestDeviceRegistration:
@@ -299,6 +303,7 @@ class TestDeviceRegistration:
     ) -> None:
         """Test device is registered in device registry on setup."""
         entry = create_mock_config_entry(mock_config_entry_data)
+        mock_esp_api.read_properties.return_value = NODE_PROPERTIES
 
         mock_device_registry = MagicMock()
 
@@ -311,10 +316,6 @@ class TestDeviceRegistration:
             patch(
                 "custom_components.esp_weaver.ESPDataUpdateCoordinator",
                 return_value=mock_coordinator,
-            ),
-            patch(
-                "custom_components.esp_weaver.helpers.event_dispatcher.create_event_dispatcher",
-                return_value=mock_event_dispatcher,
             ),
             patch.object(
                 hass.config_entries,
@@ -547,7 +548,7 @@ class TestReloadWithAUrl:
 
             with (
                 patch(
-                    "custom_components.esp_weaver.async_import_profile",
+                    "custom_components.esp_weaver.services.async_import_profile",
                     new_callable=AsyncMock,
                 ) as importer,
                 patch.object(
@@ -587,7 +588,7 @@ class TestReloadWithAUrl:
 
             with (
                 patch(
-                    "custom_components.esp_weaver.async_import_profile",
+                    "custom_components.esp_weaver.services.async_import_profile",
                     new_callable=AsyncMock,
                     return_value=Path("/config/esp_weaver/acme.yaml"),
                 ) as importer,
@@ -625,7 +626,7 @@ class TestReloadWithAUrl:
             await async_setup(hass, {})
             await async_setup_entry(hass, entry)
 
-            with pytest.raises(vol.Invalid):
+            with pytest.raises(probatio.Invalid):
                 await hass.services.async_call(
                     DOMAIN,
                     SERVICE_RELOAD,
@@ -711,6 +712,7 @@ class TestIntegrationCleanup:
 
         data = domain_data(hass)
         data.api = mock_esp_api
+        data.api_owners = {entry.entry_id, other.entry_id}
         data.loaded_bindings = {entry.entry_id: None, "other": None}
 
         with (
@@ -775,7 +777,9 @@ class TestIntegrationCleanup:
             unique_id="other_node",
         )
 
-        domain_data(hass).api = mock_esp_api
+        data = domain_data(hass)
+        data.api = mock_esp_api
+        data.api_owners = {entry.entry_id, other_entry.entry_id}
 
         with (
             patch.object(
@@ -797,18 +801,53 @@ class TestIntegrationCleanup:
             # Domain data should still exist
             assert DOMAIN in hass.data
 
-    async def test_an_entry_that_never_set_up_does_not_keep_the_api_alive(
+    async def test_an_entry_waiting_for_its_node_keeps_the_api(
         self,
         hass: HomeAssistant,
         mock_config_entry_data: dict[str, Any],
         mock_esp_api: MagicMock,
         mock_coordinator: MagicMock,
     ) -> None:
-        """An entry in setup-retry holds nothing; the last loaded one cleans up."""
+        """Its node is listened for on the browser the API holds."""
         entry = create_mock_config_entry(mock_config_entry_data)
         entry.runtime_data = mock_coordinator
         retrying = create_mock_config_entry(entry_id="retrying", unique_id="other")
         retrying.state = ConfigEntryState.SETUP_RETRY
+
+        data = domain_data(hass)
+        data.api = mock_esp_api
+        data.api_owners = {entry.entry_id, retrying.entry_id}
+
+        with (
+            patch.object(
+                hass.config_entries,
+                "async_unload_platforms",
+                new_callable=AsyncMock,
+                return_value=True,
+            ),
+            patch.object(
+                hass.config_entries,
+                "async_entries",
+                return_value=[entry, retrying],
+            ),
+        ):
+            await async_unload_entry(hass, entry)
+
+        mock_esp_api.cleanup.assert_not_called()
+        assert DOMAIN in hass.data
+
+    async def test_an_entry_that_failed_for_good_does_not_keep_the_api(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry_data: dict[str, Any],
+        mock_esp_api: MagicMock,
+        mock_coordinator: MagicMock,
+    ) -> None:
+        """Nothing is tried again for it; the last loaded one cleans up."""
+        entry = create_mock_config_entry(mock_config_entry_data)
+        entry.runtime_data = mock_coordinator
+        failed = create_mock_config_entry(entry_id="failed", unique_id="other")
+        failed.state = ConfigEntryState.SETUP_ERROR
 
         domain_data(hass).api = mock_esp_api
 
@@ -822,7 +861,7 @@ class TestIntegrationCleanup:
             patch.object(
                 hass.config_entries,
                 "async_entries",
-                return_value=[entry, retrying],
+                return_value=[entry, failed],
             ),
         ):
             await async_unload_entry(hass, entry)
@@ -863,58 +902,266 @@ class TestIntegrationCleanup:
         assert order == ["shutdown", "unregister"]
 
 
+class TestANodeThatDoesNotAnswer:
+    """Setup reads the node first, and leaves the entry to be retried if it cannot."""
+
+    @staticmethod
+    async def _fails(
+        hass: HomeAssistant,
+        entry: MagicMock,
+        mock_esp_api: MagicMock,
+        mock_coordinator: MagicMock,
+        mock_event_dispatcher: MagicMock,
+    ) -> ConfigEntryNotReady:
+        """Run a setup that is expected to be left for a retry, and return why."""
+        with (
+            setup_entry_patches(
+                hass, mock_esp_api, mock_coordinator, mock_event_dispatcher
+            ) as patched,
+            pytest.raises(ConfigEntryNotReady) as caught,
+        ):
+            await async_setup_entry(hass, entry)
+        patched.forward.assert_not_awaited()
+        return caught.value
+
+    @pytest.mark.parametrize(
+        "outcome",
+        [
+            AsyncMock(return_value=False),
+            AsyncMock(side_effect=TimeoutError()),
+            AsyncMock(side_effect=DeviceConnectionError("Network unreachable")),
+        ],
+        ids=["refused", "timeout", "connection"],
+    )
+    async def test_a_node_that_cannot_be_reached_is_retried(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry_data: dict[str, Any],
+        mock_esp_api: MagicMock,
+        mock_coordinator: MagicMock,
+        mock_event_dispatcher: MagicMock,
+        outcome: AsyncMock,
+    ) -> None:
+        """However the connection fails, nothing is built on it."""
+        entry = create_mock_config_entry(mock_config_entry_data)
+        mock_esp_api.register_device = outcome
+        mock_esp_api.find_node = AsyncMock(return_value=None)
+
+        err = await self._fails(
+            hass, entry, mock_esp_api, mock_coordinator, mock_event_dispatcher
+        )
+
+        assert err.translation_key == "node_unreachable"
+        assert err.translation_placeholders == {
+            "device": TEST_DEVICE_NAME,
+            "host": TEST_HOST,
+            "port": str(TEST_PORT),
+        }
+        assert entry.runtime_data is None
+        mock_esp_api.parse_and_discover_entities.assert_not_awaited()
+        mock_coordinator.async_config_entry_first_refresh.assert_not_awaited()
+        # No listener either: a failed setup would never take it off again.
+        entry.add_update_listener.assert_not_called()
+        assert entry.entry_id not in domain_data(hass).loaded_bindings
+
+    async def test_a_node_that_cannot_be_asked_is_retried(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry_data: dict[str, Any],
+        mock_esp_api: MagicMock,
+        mock_coordinator: MagicMock,
+        mock_event_dispatcher: MagicMock,
+    ) -> None:
+        """A session that opens and then answers nothing is no better."""
+        entry = create_mock_config_entry(mock_config_entry_data)
+        mock_esp_api.read_properties = AsyncMock(return_value=None)
+        mock_esp_api.find_node = AsyncMock(return_value=None)
+
+        err = await self._fails(
+            hass, entry, mock_esp_api, mock_coordinator, mock_event_dispatcher
+        )
+
+        assert err.translation_key == "node_unreachable"
+
+    @pytest.mark.parametrize(
+        "properties",
+        [
+            [{"name": "params", "value": b'{"Switch": {"Power": true}}'}],
+            [{"name": "config", "value": b'{"node_id": "x"}'}],
+            [{"name": "config", "value": b"not json"}],
+        ],
+        ids=["no config", "no devices", "unreadable"],
+    )
+    async def test_a_node_that_does_not_say_what_it_is_is_retried(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry_data: dict[str, Any],
+        mock_esp_api: MagicMock,
+        mock_coordinator: MagicMock,
+        mock_event_dispatcher: MagicMock,
+        properties: list[dict[str, Any]],
+    ) -> None:
+        """An answer with no object model in it gives no entities to build."""
+        entry = create_mock_config_entry(mock_config_entry_data)
+        mock_esp_api.read_properties = AsyncMock(return_value=properties)
+
+        err = await self._fails(
+            hass, entry, mock_esp_api, mock_coordinator, mock_event_dispatcher
+        )
+
+        assert err.translation_key == "node_unread"
+        # It answered where it was expected, so there is nowhere else to look.
+        mock_esp_api.find_node.assert_not_called()
+
+    async def test_the_session_is_closed_and_the_browser_kept(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry_data: dict[str, Any],
+        mock_esp_api: MagicMock,
+        mock_coordinator: MagicMock,
+        mock_event_dispatcher: MagicMock,
+    ) -> None:
+        """A failed setup is not unloaded, so it closes its own session.
+
+        The browser is what hears the node come back, and stays.
+        """
+        entry = create_mock_config_entry(mock_config_entry_data)
+        mock_esp_api.register_device = AsyncMock(return_value=False)
+        mock_esp_api.find_node = AsyncMock(return_value=None)
+
+        with patch.object(hass.config_entries, "async_entries", return_value=[entry]):
+            await self._fails(
+                hass, entry, mock_esp_api, mock_coordinator, mock_event_dispatcher
+            )
+
+        mock_esp_api.unregister_device.assert_awaited_once_with(TEST_NODE_ID)
+        mock_esp_api.cleanup.assert_not_awaited()
+        # The profile caches are kept for the retry.
+        assert domain_data(hass).catalog is not None
+
+    async def test_a_session_that_will_not_close_does_not_hide_the_reason(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry_data: dict[str, Any],
+        mock_esp_api: MagicMock,
+        mock_coordinator: MagicMock,
+        mock_event_dispatcher: MagicMock,
+    ) -> None:
+        """The entry is still left for a retry, not failed for good."""
+        entry = create_mock_config_entry(mock_config_entry_data)
+        mock_esp_api.register_device = AsyncMock(return_value=False)
+        mock_esp_api.find_node = AsyncMock(return_value=None)
+        mock_esp_api.unregister_device = AsyncMock(
+            side_effect=DeviceConnectionError("gone")
+        )
+
+        err = await self._fails(
+            hass, entry, mock_esp_api, mock_coordinator, mock_event_dispatcher
+        )
+
+        assert err.translation_key == "node_unreachable"
+
+
+class TestANodeThatMoved:
+    """A node not at its entry's address is looked for where it announces itself."""
+
+    MOVED = ("192.168.1.77", 8081)
+
+    async def test_it_is_set_up_where_it_announces_itself(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry_data: dict[str, Any],
+        mock_esp_api: MagicMock,
+        mock_coordinator: MagicMock,
+        mock_event_dispatcher: MagicMock,
+    ) -> None:
+        """The address that worked is kept, and the device page points at it."""
+        entry = create_mock_config_entry(mock_config_entry_data)
+        mock_esp_api.register_device = AsyncMock(side_effect=[False, True])
+        mock_esp_api.find_node = AsyncMock(return_value=self.MOVED)
+
+        def update(entry: MagicMock, *, data: dict[str, Any]) -> None:
+            entry.data = data
+
+        with (
+            setup_entry_patches(
+                hass, mock_esp_api, mock_coordinator, mock_event_dispatcher
+            ) as patched,
+            patch.object(
+                hass.config_entries, "async_update_entry", side_effect=update
+            ) as updated,
+            patch.object(hass.config_entries, "async_reload") as reloaded,
+        ):
+            await async_setup_entry(hass, entry)
+            await hass.async_block_till_done()
+            patched.register_device.assert_called_once()
+
+        assert [
+            call.args[1:] for call in mock_esp_api.register_device.await_args_list
+        ] == [
+            (TEST_HOST, TEST_PORT),
+            self.MOVED,
+        ]
+        updated.assert_called_once()
+        assert entry.data[CONF_HOST] == self.MOVED[0]
+        assert entry.data[CONF_PORT] == self.MOVED[1]
+        assert entry.data[CONF_NODE_ID] == TEST_NODE_ID
+        # The address is not the binding: writing it sets nothing up again.
+        reloaded.assert_not_called()
+
+    async def test_a_node_announcing_the_same_address_is_not_tried_twice(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry_data: dict[str, Any],
+        mock_esp_api: MagicMock,
+        mock_coordinator: MagicMock,
+        mock_event_dispatcher: MagicMock,
+    ) -> None:
+        """An announcement that agrees with the entry says nothing new."""
+        entry = create_mock_config_entry(mock_config_entry_data)
+        mock_esp_api.register_device = AsyncMock(return_value=False)
+        mock_esp_api.find_node = AsyncMock(return_value=(TEST_HOST, TEST_PORT))
+
+        with (
+            setup_entry_patches(
+                hass, mock_esp_api, mock_coordinator, mock_event_dispatcher
+            ),
+            pytest.raises(ConfigEntryNotReady),
+        ):
+            await async_setup_entry(hass, entry)
+
+        mock_esp_api.register_device.assert_awaited_once()
+
+    async def test_an_announced_address_that_does_not_answer_is_not_kept(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry_data: dict[str, Any],
+        mock_esp_api: MagicMock,
+        mock_coordinator: MagicMock,
+        mock_event_dispatcher: MagicMock,
+    ) -> None:
+        """A stale record must not overwrite the address the entry holds."""
+        entry = create_mock_config_entry(mock_config_entry_data)
+        mock_esp_api.register_device = AsyncMock(return_value=False)
+        mock_esp_api.find_node = AsyncMock(return_value=self.MOVED)
+
+        with (
+            setup_entry_patches(
+                hass, mock_esp_api, mock_coordinator, mock_event_dispatcher
+            ),
+            patch.object(hass.config_entries, "async_update_entry") as updated,
+            pytest.raises(ConfigEntryNotReady) as caught,
+        ):
+            await async_setup_entry(hass, entry)
+
+        assert mock_esp_api.register_device.await_count == 2
+        updated.assert_not_called()
+        assert caught.value.translation_placeholders is not None
+        assert caught.value.translation_placeholders["host"] == TEST_HOST
+
+
 class TestSetupEntryEdgeCases:
     """Test async_setup_entry edge cases."""
-
-    async def test_setup_entry_connection_error(
-        self,
-        hass: HomeAssistant,
-        mock_config_entry_data: dict[str, Any],
-        mock_esp_api: MagicMock,
-        mock_coordinator: MagicMock,
-        mock_event_dispatcher: MagicMock,
-    ) -> None:
-        """Test handling of OSError/ConnectionError during device registration."""
-        entry = create_mock_config_entry(mock_config_entry_data)
-
-        # Simulate OSError during device registration
-        mock_esp_api.register_device = AsyncMock(
-            side_effect=OSError("Network unreachable")
-        )
-
-        with setup_entry_patches(
-            hass, mock_esp_api, mock_coordinator, mock_event_dispatcher
-        ):
-            # Should still succeed even with connection error
-            result = await async_setup_entry(hass, entry)
-
-            assert result is True
-            # Verify register_device was called and raised OSError
-            mock_esp_api.register_device.assert_called_once()
-
-    async def test_setup_entry_client_error(
-        self,
-        hass: HomeAssistant,
-        mock_config_entry_data: dict[str, Any],
-        mock_esp_api: MagicMock,
-        mock_coordinator: MagicMock,
-        mock_event_dispatcher: MagicMock,
-    ) -> None:
-        """Test handling of aiohttp ClientError during device registration."""
-        entry = create_mock_config_entry(mock_config_entry_data)
-
-        mock_esp_api.register_device = AsyncMock(
-            side_effect=ClientError("Connection failed")
-        )
-
-        with setup_entry_patches(
-            hass, mock_esp_api, mock_coordinator, mock_event_dispatcher
-        ):
-            result = await async_setup_entry(hass, entry)
-
-            assert result is True
-            # Verify register_device was called and raised ClientError
-            mock_esp_api.register_device.assert_called_once()
 
     async def test_setup_entry_first_refresh_update_failed(
         self,
@@ -934,10 +1181,10 @@ class TestSetupEntryEdgeCases:
         with setup_entry_patches(
             hass, mock_esp_api, mock_coordinator, mock_event_dispatcher
         ):
-            # Should still succeed even with UpdateFailed
-            result = await async_setup_entry(hass, entry)
+            await async_setup_entry(hass, entry)
 
-            assert result is True
+        # Setup ran to its end, where the running binding is recorded.
+        assert entry.entry_id in domain_data(hass).loaded_bindings
 
 
 class TestGetOrCreateApi:
@@ -962,15 +1209,9 @@ class TestGetOrCreateApi:
         """Test creating new API when none exists."""
         data = DomainData()
 
-        with (
-            patch("custom_components.esp_weaver.ESPWeaverApi") as mock_api_class,
-            patch(
-                "custom_components.esp_weaver.create_event_dispatcher"
-            ) as mock_create_dispatcher,
-        ):
+        with patch("custom_components.esp_weaver.ESPWeaverApi") as mock_api_class:
             mock_api_instance = MagicMock()
             mock_api_class.return_value = mock_api_instance
-            mock_create_dispatcher.return_value = MagicMock()
 
             result = await _get_or_create_api(hass, data)
 
@@ -1013,10 +1254,7 @@ class TestGetOrCreateApi:
             ]
         }
 
-        with (
-            patch("custom_components.esp_weaver.ESPWeaverApi") as mock_api_class,
-            patch("custom_components.esp_weaver.create_event_dispatcher"),
-        ):
+        with patch("custom_components.esp_weaver.ESPWeaverApi") as mock_api_class:
             await _get_or_create_api(hass, DomainData())
             resolve = mock_api_class.call_args.kwargs["resolve_bindings"]
 
@@ -1052,10 +1290,7 @@ class TestGetOrCreateApi:
                 },
             ).add_to_hass(hass)
 
-        with (
-            patch("custom_components.esp_weaver.ESPWeaverApi") as mock_api_class,
-            patch("custom_components.esp_weaver.create_event_dispatcher"),
-        ):
+        with patch("custom_components.esp_weaver.ESPWeaverApi") as mock_api_class:
             await _get_or_create_api(hass, DomainData())
             device_protocol = mock_api_class.call_args.kwargs["device_protocol"]
 
@@ -1067,380 +1302,51 @@ class TestGetOrCreateApi:
         assert device_protocol("nobody") is PROTOCOL_CLASSIC
 
 
-class TestCleanupIntegration:
-    """Test _cleanup_integration function."""
+class TestReleaseOwner:
+    """Test _async_release_owner function."""
 
-    async def test_cleanup_with_api(
+    async def test_release_last_owner_with_api(
         self,
         hass: HomeAssistant,
         mock_esp_api: MagicMock,
     ) -> None:
-        """Test cleanup calls api.cleanup."""
-        domain_data(hass).api = mock_esp_api
+        """Test releasing the last owner drops domain data and cleans up the API."""
+        data = domain_data(hass)
+        data.api = mock_esp_api
+        data.api_owners.add("entry_1")
 
-        await _cleanup_integration(hass, mock_esp_api)
+        await _async_release_owner(hass, "entry_1")
 
         mock_esp_api.cleanup.assert_called_once()
         assert DOMAIN not in hass.data
 
-    async def test_cleanup_without_api(
+    async def test_release_last_owner_without_api(
         self,
         hass: HomeAssistant,
     ) -> None:
-        """Test cleanup handles None API gracefully."""
-        domain_data(hass)
+        """Test releasing the last owner handles None API gracefully."""
+        data = domain_data(hass)
+        data.api_owners.add("entry_1")
 
-        # Should not raise
-        await _cleanup_integration(hass, None)
+        await _async_release_owner(hass, "entry_1")
 
         assert DOMAIN not in hass.data
 
-
-class TestCloudDeviceSetup:
-    """Test cloud device setup."""
-
-    async def test_setup_cloud_device_no_client(
+    async def test_release_owner_keeps_api_while_another_entry_owns_it(
         self,
         hass: HomeAssistant,
         mock_esp_api: MagicMock,
     ) -> None:
-        """Test cloud device setup fails when no CLI client."""
-        entry = create_mock_config_entry(
-            data={
-                CONF_NODE_ID: TEST_NODE_ID,
-                "connection_mode": "cloud",
-                "rainmaker_region": "global",
-            },
-        )
+        """Test releasing one owner keeps the shared API until the last leaves."""
+        data = domain_data(hass)
+        data.api = mock_esp_api
+        data.api_owners.update({"entry_1", "entry_2"})
 
-        data = DomainData()
+        await _async_release_owner(hass, "entry_1")
 
-        with (
-            patch(
-                "custom_components.esp_weaver._get_or_create_cli_client",
-                new_callable=AsyncMock,
-                side_effect=ConfigEntryNotReady("no session"),
-            ),
-            pytest.raises(ConfigEntryNotReady),
-        ):
-            await _setup_cloud_device(
-                hass, entry, mock_esp_api, TEST_NODE_ID, data, IDENTITY
-            )
-
-
-class TestGetOrCreateCliClient:
-    """Test _get_or_create_cli_client function."""
-
-    async def test_reuse_existing_client(self) -> None:
-        """Test reusing existing CLI client."""
-        entry = create_mock_config_entry(
-            data={
-                CONF_NODE_ID: TEST_NODE_ID,
-                "connection_mode": "cloud",
-                "rainmaker_region": "global",
-            },
-        )
-
-        existing_client = MagicMock()
-        data = DomainData(cloud_clients={"global": existing_client})
-
-        result = await _get_or_create_cli_client(data, entry)
-
-        assert result == existing_client
-
-    async def test_create_new_client_success(self) -> None:
-        """Test creating a new CLI client when none exists."""
-        entry = create_mock_config_entry(
-            data={
-                CONF_NODE_ID: TEST_NODE_ID,
-                "connection_mode": "cloud",
-                "rainmaker_region": "global",
-            },
-        )
-
-        data = DomainData()
-
-        mock_client = MagicMock()
-        mock_client.check_health = AsyncMock(return_value=True)
-
-        with patch(
-            "custom_components.esp_weaver.RainMakerCLIClient",
-            return_value=mock_client,
-        ):
-            result = await _get_or_create_cli_client(data, entry)
-
-        assert result == mock_client
-        assert data.cloud_clients["global"] == mock_client
-
-    async def test_create_new_client_health_check_fails(self) -> None:
-        """Test setup is deferred when the health check fails."""
-        entry = create_mock_config_entry(
-            data={
-                CONF_NODE_ID: TEST_NODE_ID,
-                "connection_mode": "cloud",
-                "rainmaker_region": "china",
-            },
-        )
-
-        data = DomainData()
-
-        mock_client = MagicMock()
-        mock_client.check_health = AsyncMock(return_value=False)
-
-        with (
-            patch(
-                "custom_components.esp_weaver.RainMakerCLIClient",
-                return_value=mock_client,
-            ),
-            pytest.raises(ConfigEntryNotReady),
-        ):
-            await _get_or_create_cli_client(data, entry)
-
-        assert "china" not in data.cloud_clients
-
-
-class TestSetupCloudDeviceFullPath:
-    """Test _setup_cloud_device full success path."""
-
-    async def test_setup_cloud_device_success(
-        self,
-        hass: HomeAssistant,
-        mock_esp_api: MagicMock,
-    ) -> None:
-        """Test full cloud device setup success path."""
-        entry = create_mock_config_entry(
-            data={
-                CONF_NODE_ID: TEST_NODE_ID,
-                "connection_mode": "cloud",
-                "rainmaker_region": "global",
-            },
-        )
-
-        data = DomainData()
-
-        mock_cloud_client = MagicMock()
-
-        mock_coordinator = MagicMock()
-        mock_coordinator.async_config_entry_first_refresh = AsyncMock()
-
-        with (
-            patch(
-                "custom_components.esp_weaver._get_or_create_cli_client",
-                new_callable=AsyncMock,
-                return_value=mock_cloud_client,
-            ),
-            patch(
-                "custom_components.esp_weaver.ESPDataUpdateCoordinator",
-                return_value=mock_coordinator,
-            ),
-            patch("custom_components.esp_weaver._register_device"),
-            patch.object(
-                hass.config_entries,
-                "async_forward_entry_setups",
-                new_callable=AsyncMock,
-            ),
-        ):
-            result = await _setup_cloud_device(
-                hass, entry, mock_esp_api, TEST_NODE_ID, data, IDENTITY
-            )
-
-        assert result is True
-        mock_esp_api.set_cloud_client.assert_called_once_with(
-            TEST_NODE_ID, mock_cloud_client
-        )
-        mock_esp_api.register_cloud_device.assert_called_once_with(TEST_NODE_ID)
-        mock_coordinator.async_config_entry_first_refresh.assert_called_once()
-
-    async def test_setup_cloud_device_discovery_exception(
-        self,
-        hass: HomeAssistant,
-        mock_esp_api: MagicMock,
-    ) -> None:
-        """Test cloud device setup handles discovery exception gracefully."""
-        entry = create_mock_config_entry(
-            data={
-                CONF_NODE_ID: TEST_NODE_ID,
-                "connection_mode": "cloud",
-                "rainmaker_region": "global",
-            },
-        )
-
-        data = DomainData()
-
-        mock_cloud_client = MagicMock()
-        mock_cloud_client.get_node_details = AsyncMock(
-            side_effect=RuntimeError("cloud error")
-        )
-
-        mock_coordinator = MagicMock()
-        mock_coordinator.async_config_entry_first_refresh = AsyncMock()
-
-        with (
-            patch(
-                "custom_components.esp_weaver._get_or_create_cli_client",
-                new_callable=AsyncMock,
-                return_value=mock_cloud_client,
-            ),
-            patch(
-                "custom_components.esp_weaver.ESPDataUpdateCoordinator",
-                return_value=mock_coordinator,
-            ),
-            patch("custom_components.esp_weaver._register_device"),
-            patch.object(
-                hass.config_entries,
-                "async_forward_entry_setups",
-                new_callable=AsyncMock,
-            ),
-        ):
-            result = await _setup_cloud_device(
-                hass, entry, mock_esp_api, TEST_NODE_ID, data, IDENTITY
-            )
-
-        assert result is True
-        mock_esp_api.mark_discovery_completed.assert_not_called()
-
-    async def test_setup_cloud_device_no_config_after_retries(
-        self,
-        hass: HomeAssistant,
-        mock_esp_api: MagicMock,
-    ) -> None:
-        """Test cloud device setup when no config available after retries."""
-        entry = create_mock_config_entry(
-            data={
-                CONF_NODE_ID: TEST_NODE_ID,
-                "connection_mode": "cloud",
-                "rainmaker_region": "global",
-            },
-        )
-
-        data = DomainData()
-
-        mock_cloud_client = MagicMock()
-        mock_cloud_client.get_node_details = AsyncMock(return_value={"info": {}})
-
-        mock_coordinator = MagicMock()
-        mock_coordinator.async_config_entry_first_refresh = AsyncMock()
-
-        with (
-            patch(
-                "custom_components.esp_weaver._get_or_create_cli_client",
-                new_callable=AsyncMock,
-                return_value=mock_cloud_client,
-            ),
-            patch(
-                "custom_components.esp_weaver.ESPDataUpdateCoordinator",
-                return_value=mock_coordinator,
-            ),
-            patch("custom_components.esp_weaver._register_device"),
-            patch.object(
-                hass.config_entries,
-                "async_forward_entry_setups",
-                new_callable=AsyncMock,
-            ),
-            patch("asyncio.sleep", new_callable=AsyncMock),
-        ):
-            result = await _setup_cloud_device(
-                hass, entry, mock_esp_api, TEST_NODE_ID, data, IDENTITY
-            )
-
-        assert result is True
-        mock_esp_api.discover_from_cloud.assert_not_called()
-
-    async def test_setup_cloud_device_first_refresh_not_ready(
-        self,
-        hass: HomeAssistant,
-        mock_esp_api: MagicMock,
-    ) -> None:
-        """A first refresh that is not ready leaves the entry loaded.
-
-        Raising would leave the forwarded platforms in place for the retry to
-        forward again; the coordinator keeps polling either way.
-        """
-        entry = create_mock_config_entry(
-            data={
-                CONF_NODE_ID: TEST_NODE_ID,
-                "connection_mode": "cloud",
-                "rainmaker_region": "global",
-            },
-        )
-
-        data = DomainData()
-
-        mock_cloud_client = MagicMock()
-
-        mock_coordinator = MagicMock()
-        mock_coordinator.async_config_entry_first_refresh = AsyncMock(
-            side_effect=ConfigEntryNotReady("not ready")
-        )
-
-        with (
-            patch(
-                "custom_components.esp_weaver._get_or_create_cli_client",
-                new_callable=AsyncMock,
-                return_value=mock_cloud_client,
-            ),
-            patch(
-                "custom_components.esp_weaver.ESPDataUpdateCoordinator",
-                return_value=mock_coordinator,
-            ),
-            patch("custom_components.esp_weaver._register_device"),
-            patch.object(
-                hass.config_entries,
-                "async_forward_entry_setups",
-                new_callable=AsyncMock,
-            ),
-        ):
-            result = await _setup_cloud_device(
-                hass, entry, mock_esp_api, TEST_NODE_ID, data, IDENTITY
-            )
-
-        assert result is True
-
-    async def test_setup_cloud_device_first_refresh_update_failed(
-        self,
-        hass: HomeAssistant,
-        mock_esp_api: MagicMock,
-    ) -> None:
-        """A failed first refresh leaves the entry loaded, as above."""
-        entry = create_mock_config_entry(
-            data={
-                CONF_NODE_ID: TEST_NODE_ID,
-                "connection_mode": "cloud",
-                "rainmaker_region": "global",
-            },
-        )
-
-        data = DomainData()
-
-        mock_cloud_client = MagicMock()
-
-        mock_coordinator = MagicMock()
-        mock_coordinator.async_config_entry_first_refresh = AsyncMock(
-            side_effect=UpdateFailed("failed")
-        )
-
-        with (
-            patch(
-                "custom_components.esp_weaver._get_or_create_cli_client",
-                new_callable=AsyncMock,
-                return_value=mock_cloud_client,
-            ),
-            patch(
-                "custom_components.esp_weaver.ESPDataUpdateCoordinator",
-                return_value=mock_coordinator,
-            ),
-            patch("custom_components.esp_weaver._register_device"),
-            patch.object(
-                hass.config_entries,
-                "async_forward_entry_setups",
-                new_callable=AsyncMock,
-            ),
-        ):
-            result = await _setup_cloud_device(
-                hass, entry, mock_esp_api, TEST_NODE_ID, data, IDENTITY
-            )
-
-        assert result is True
+        mock_esp_api.cleanup.assert_not_called()
+        assert DOMAIN in hass.data
+        assert data.api_owners == {"entry_2"}
 
 
 class TestUnloadEntryErrorPaths:
@@ -1461,7 +1367,7 @@ class TestUnloadEntryErrorPaths:
         entry.runtime_data = mock_coordinator
 
         mock_esp_api.unregister_device = AsyncMock(
-            side_effect=OSError("disconnect error")
+            side_effect=DeviceConnectionError("disconnect error")
         )
         mock_esp_api.cleanup = AsyncMock()
 
@@ -1480,15 +1386,14 @@ class TestUnloadEntryErrorPaths:
                 return_value=[entry],
             ),
         ):
-            result = await async_unload_entry(hass, entry)
+            await async_unload_entry(hass, entry)
 
-        assert result is True
         mock_coordinator.async_shutdown.assert_called_once()
         mock_esp_api.cleanup.assert_called_once()
 
 
-class TestSetupLocalDeviceFirstRefresh:
-    """Test _setup_local_device first refresh error paths."""
+class TestFirstRefreshNotReady:
+    """A first refresh that fails after the platforms are forwarded."""
 
     async def test_local_device_first_refresh_not_ready(
         self,
@@ -1503,7 +1408,6 @@ class TestSetupLocalDeviceFirstRefresh:
                 CONF_HOST: TEST_HOST,
                 CONF_PORT: TEST_PORT,
                 CONF_NODE_ID: TEST_NODE_ID,
-                CONF_CONNECTION_MODE: CONNECTION_MODE_LOCAL,
             },
         )
 
@@ -1514,6 +1418,7 @@ class TestSetupLocalDeviceFirstRefresh:
         with setup_entry_patches(
             hass, mock_esp_api, mock_coordinator, mock_event_dispatcher
         ):
-            result = await async_setup_entry(hass, entry)
+            await async_setup_entry(hass, entry)
 
-        assert result is True
+        # Setup ran to its end, where the running binding is recorded.
+        assert entry.entry_id in domain_data(hass).loaded_bindings

@@ -4,7 +4,7 @@
 
 """ESP-Weaver water heater entity, driven entirely by device profiles."""
 
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.water_heater import (
     ATTR_OPERATION_MODE as SERVICE_ATTR_OPERATION_MODE,
@@ -14,9 +14,13 @@ from homeassistant.components.water_heater import (
 from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF, Platform
 from homeassistant.exceptions import HomeAssistantError
 
-from .entity import ATTR_STATE, ATTR_TARGET_TEMPERATURE, ESPWeaverThermostatEntity
-from .helpers.discovery import binding_platform_setup
-from .identity import DOMAIN
+from .const import DOMAIN
+from .entity import (
+    ATTR_STATE,
+    ATTR_TARGET_TEMPERATURE,
+    ESPWeaverThermostatEntity,
+    binding_platform_setup,
+)
 
 # Writes are HTTP requests the ESP32 takes best one at a time.
 PARALLEL_UPDATES: Final = 1
@@ -36,6 +40,7 @@ class ESPWeaverWaterHeater(ESPWeaverThermostatEntity, WaterHeaterEntity):
     platform does for hvac_mode.
     """
 
+    @override
     def _configure(self) -> None:
         """Set up the water heater."""
         self._attr_operation_list = self._resolve_operations()
@@ -58,6 +63,7 @@ class ESPWeaverWaterHeater(ESPWeaverThermostatEntity, WaterHeaterEntity):
             features |= WaterHeaterEntityFeature.ON_OFF
         return features
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Adopt a report, noting an operation the device was not known to have."""
         return self._apply_checked(
@@ -65,6 +71,7 @@ class ESPWeaverWaterHeater(ESPWeaverThermostatEntity, WaterHeaterEntity):
         )
 
     @property
+    @override
     def current_operation(self) -> str | None:
         """Return what the heater is doing, with power taking precedence."""
         if self._has(ATTR_STATE) and not self._values.get(ATTR_STATE):
@@ -88,6 +95,7 @@ class ESPWeaverWaterHeater(ESPWeaverThermostatEntity, WaterHeaterEntity):
             values[ATTR_OPERATION_MODE] = operation
         return values
 
+    @override
     async def async_set_operation_mode(self, operation_mode: str) -> None:
         """Switch the heater to an operation, or off."""
         if operation_mode == STATE_OFF:
@@ -103,20 +111,29 @@ class ESPWeaverWaterHeater(ESPWeaverThermostatEntity, WaterHeaterEntity):
             )
         await self._apply(values)
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Start the heater."""
         await self._apply({ATTR_STATE: True})
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Stop the heater."""
-        if not self._has(ATTR_STATE):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="cannot_turn_off",
-                translation_placeholders={"entity": self._binding.name},
-            )
-        await self._apply({ATTR_STATE: False})
+        """Stop the heater, using whichever parameter can do it."""
+        if self._has(ATTR_STATE):
+            await self._apply({ATTR_STATE: False})
+            return
+        if self._has(ATTR_OPERATION_MODE) and STATE_OFF in (
+            self._attr_operation_list or ()
+        ):
+            await self._apply({ATTR_OPERATION_MODE: STATE_OFF})
+            return
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="cannot_turn_off",
+            translation_placeholders={"entity": self._binding.name},
+        )
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Move the setpoint, switching operation too when one came with it, in one write."""
         temperature = kwargs.get(ATTR_TEMPERATURE)

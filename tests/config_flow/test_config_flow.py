@@ -14,34 +14,38 @@ import string
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from cryptography.exceptions import InvalidTag
-from google.protobuf.message import DecodeError
-from homeassistant.config_entries import SOURCE_USER
-from homeassistant.const import CONF_EMAIL, CONF_HOST, CONF_PASSWORD, CONF_PORT
-from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType, InvalidData
-from homeassistant.helpers import issue_registry as ir
+from aioespweaver.discovered_device import DiscoveredDevice
+from aioespweaver.exceptions import DeviceConnectionError
+from aioespweaver.parsers.neo_node import classic_node_config
+from aioespweaver.profiles.fit import MISFIT_MODEL
+from aioespweaver.profiles.product import (
+    GROUP_CLASSIC,
+    GROUP_NEO,
+    SOURCE_BUILTIN,
+    SOURCE_LOCAL,
+    SOURCE_ORDER,
+)
+from aioespweaver.profiles.schema import (
+    MODEL_GENERIC,
+    parse_profile,
+    parse_profile_document,
+)
+from aioespweaver.specs.protocols import PROTOCOL_CLASSIC, PROTOCOL_NEO
+import probatio
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
-import voluptuous as vol
+from pytest_homeassistant.common import MockConfigEntry
 import yaml
 
 from custom_components.esp_weaver.const import (
-    CLOUD_CONFIG_WAIT_ATTEMPTS,
-    CONF_CONNECTION_MODE,
     CONF_CUSTOM_POP,
     CONF_IDENTITY_ADVERTISED,
     CONF_NODE_ID,
     CONF_PROTOCOL,
     CONF_SECURITY_VERSION,
+    DOMAIN,
 )
 from custom_components.esp_weaver.data import domain_data
-from custom_components.esp_weaver.flows import (
-    cloud as cloud_module,
-    local as local_module,
-    provisioning as provisioning_module,
-)
+from custom_components.esp_weaver.flows import local as local_module
 from custom_components.esp_weaver.flows.const import (
     ABORT_NO_DEVICES,
     ABORT_NO_FITTING_DEVICES,
@@ -49,111 +53,55 @@ from custom_components.esp_weaver.flows.const import (
     ABORT_NODE_UNREAD,
     ABORT_SECURITY_UNKNOWN,
     ABORT_SUMMARY_FAILED,
-    CLOUD_ACTION_EXISTING,
-    CLOUD_ACTION_PROVISION,
-    CLOUD_DEVICE_FETCH_ATTEMPTS,
     ERROR_CANNOT_CONNECT,
     ERROR_INVALID_DEVICE,
     ERROR_INVALID_POP,
     ERROR_POP_REQUIRED,
-    ERROR_PROFILE_FETCH_FAILED,
     ERROR_PROFILE_UNKNOWN,
-    ERROR_PROVISIONING_AMBIGUOUS,
-    ERROR_PROVISIONING_FAILED,
-    ERROR_PROVISIONING_NOT_IN_CLOUD,
-    ERROR_RAINMAKER_LOGIN_FAILED,
-    ERROR_RAINMAKER_NOT_LOGGED_IN,
-    ERROR_REPOSITORY_SOURCE_INVALID,
-    ERROR_REPOSITORY_SOURCE_UNREACHABLE,
     ERROR_VENDOR_UNKNOWN,
-    ERROR_WIFI_PASSWORD_REQUIRED,
-    ERROR_WIFI_SSID_REQUIRED,
     FIELD_ACTION,
-    FIELD_DEVICE_NAME,
-    FIELD_DEVICE_POP,
     FIELD_OVERWRITE,
     FIELD_PROFILE,
     FIELD_PROFILE_FILE,
-    FIELD_REPOSITORY_SOURCE,
     FIELD_SELECTED_DEVICE,
     FIELD_VENDOR,
-    FIELD_WIFI_PASSWORD,
-    FIELD_WIFI_SSID,
-    MESSAGE_DEVICE_OFFLINE,
-    MESSAGE_DEVICE_ONLINE,
     MESSAGE_MISMATCH_PREFIX,
     MESSAGE_PROFILE_IMPORTED,
-    MESSAGE_REPOSITORY_OFFLINE,
     MESSAGE_SOURCE_PREFIX,
     NAV_ACTION_BACK,
     NAV_ACTION_NEXT,
-    PROGRESS_PROVISIONING,
-    PROVISION_POLL_ATTEMPTS,
-    PROVISIONING_ACTION_BACK,
-    PROVISIONING_ACTION_RETRY,
-    STEP_BLE_SCAN,
-    STEP_CLOUD_ACTION_SELECT,
-    STEP_CLOUD_DEVICE_SELECT,
-    STEP_CONNECTION_MODE,
     STEP_DEVICE_MISMATCH,
     STEP_DEVICE_SETUP,
     STEP_INIT,
     STEP_POP_INPUT,
     STEP_PROFILE_SELECT,
     STEP_PROFILE_VENDOR,
-    STEP_PROVISIONING,
-    STEP_PROVISIONING_FAILED,
-    STEP_RAINMAKER_LOGIN,
     STEP_USER,
-    STEP_WIFI_CONFIG,
 )
 from custom_components.esp_weaver.flows.flow import ESPWeaverConfigFlow
 from custom_components.esp_weaver.flows.profile_choice import markdown_literal
 from custom_components.esp_weaver.helpers.translations import COMMON_CATEGORY
-from custom_components.esp_weaver.identity import DOMAIN
-from custom_components.esp_weaver.iot.cloud import CloudDeviceInfo
-from custom_components.esp_weaver.iot.discovered_device import DiscoveredDevice
-from custom_components.esp_weaver.iot.parsers.neo_node import classic_node_config
-from custom_components.esp_weaver.iot.specs.keys import (
-    CONNECTION_MODE_CLOUD,
-    CONNECTION_MODE_LOCAL,
-)
-from custom_components.esp_weaver.iot.specs.protocols import (
-    PROTOCOL_CLASSIC,
-    PROTOCOL_NEO,
-)
 from custom_components.esp_weaver.profiles import (
     OPTION_PROFILE,
     ProductCandidate,
-    ProfileBinding,
-    RepositoryRef,
     async_bind,
-    async_get_mirror,
     loader as loader_module,
-    mirror as mirror_module,
 )
-from custom_components.esp_weaver.profiles.fit import MISFIT_MODEL
 from custom_components.esp_weaver.profiles.loader import (
     CUSTOM_PROFILE_DIR,
     scan_builtin,
     scan_local,
 )
-from custom_components.esp_weaver.profiles.mirror import CatalogError
-from custom_components.esp_weaver.profiles.product import (
-    GROUP_CLASSIC,
-    GROUP_NEO,
-    SOURCE_BUILTIN,
-    SOURCE_LOCAL,
-    SOURCE_ORDER,
-    SOURCE_REPO,
+from custom_components.esp_weaver.profiles.selection import (
+    async_get_store,
+    binding_of,
+    update_issue_id,
 )
-from custom_components.esp_weaver.profiles.schema import (
-    MODEL_GENERIC,
-    parse_profile,
-    parse_profile_document,
-)
-from custom_components.esp_weaver.profiles.selection import update_issue_id
-from custom_components.esp_weaver.profiles.store import async_get_store
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import issue_registry as ir
 from tests.conftest import (
     NODE_PRODUCT_LOCATION,
     TEST_DEVICE_NAME,
@@ -162,8 +110,7 @@ from tests.conftest import (
     TEST_POP,
     TEST_PORT,
 )
-from tests.github_fake import COMMIT, product_doc, serve_ref
-from tests.iot.neo_fake import NEO_SWITCH, NEO_SWITCH_PARAMS
+from tests.neo_fake import NEO_SWITCH, NEO_SWITCH_PARAMS
 
 # The dropdown offers copies, not ids: the key names the shipped file itself.
 SWITCH_PRODUCT = "espressif/switch"
@@ -196,22 +143,6 @@ SWITCH_CONFIG: dict[str, Any] = {
     ],
 }
 SWITCH_PARAMS: dict[str, Any] = {"Switch": {"Power": True}}
-
-# What the cloud answers about a node whose configuration it has stored. The
-# flow waits for this before creating an entry, so anything reaching that point
-# has to have it.
-CLOUD_NODE_CONFIG = {
-    "info": {"model": MODEL_GENERIC},
-    "devices": [{"name": "Switch", "type": "esp.device.switch"}],
-}
-CLOUD_DEVICE = CloudDeviceInfo(node_id="ABC123", name="Test Device", connected=True)
-
-LOGIN = {CONF_EMAIL: "test@example.com", CONF_PASSWORD: "password123"}
-WIFI = {
-    FIELD_WIFI_SSID: "TestWiFi",
-    FIELD_WIFI_PASSWORD: "wifi_pass",
-    FIELD_DEVICE_POP: "",
-}
 
 
 def _profile(
@@ -396,25 +327,9 @@ async def _at_local(
     """Start the flow and choose a product, which sends it to the network.
 
     Every test about reaching a device starts here, and this is what a stock
-    device's run looks like: no file of its own, the shipped product, and no
-    question about how to reach it while only local control is offered.
+    device's run looks like: no file of its own, and the shipped product.
     """
     return await _pick(hass, await _at_vendor(hass), vendor, key)
-
-
-async def _at_connection(
-    hass: HomeAssistant, vendor: str = "espressif", key: str = SWITCH_KEY
-) -> Any:
-    """Choose a product with the cloud on offer, landing on the connection step."""
-    result = await _at_local(hass, vendor, key)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == STEP_CONNECTION_MODE
-    return result
-
-
-async def _go_local(hass: HomeAssistant, result: Any) -> Any:
-    """Choose the local network from the connection step."""
-    return await _configure(hass, result, {CONF_CONNECTION_MODE: CONNECTION_MODE_LOCAL})
 
 
 async def _at_device_list(
@@ -439,49 +354,6 @@ def _device_labels(result: Any) -> list[str]:
     )
     options = result["data_schema"].schema[field].config["options"]
     return [option["label"] for option in options]
-
-
-async def _at_cloud_actions(hass: HomeAssistant) -> Any:
-    """Choose the cloud and sign in, landing on the choice of what to add."""
-    result = await _configure(
-        hass, await _at_connection(hass), {CONF_CONNECTION_MODE: CONNECTION_MODE_CLOUD}
-    )
-    assert result["step_id"] == STEP_RAINMAKER_LOGIN
-    result = await _configure(hass, result, LOGIN)
-    assert result["step_id"] == STEP_CLOUD_ACTION_SELECT
-    return result
-
-
-async def _at_wifi(hass: HomeAssistant, device_name: str = "PROV_123456") -> Any:
-    """Choose to provision a device and name it, landing on the WiFi form."""
-    result = await _configure(
-        hass, await _at_cloud_actions(hass), {FIELD_ACTION: CLOUD_ACTION_PROVISION}
-    )
-    assert result["step_id"] == STEP_BLE_SCAN
-    result = await _configure(hass, result, {FIELD_DEVICE_NAME: device_name})
-    assert result["step_id"] == STEP_WIFI_CONFIG
-    return result
-
-
-async def _provision(hass: HomeAssistant, result: Any, wifi: Any = WIFI) -> Any:
-    """Submit the WiFi form, wait out the provisioning run, and return what followed.
-
-    The run is a task behind a progress dialog; once it is done Home Assistant
-    calls the step again, and asking once more is what the frontend does.
-    """
-    result = await _configure(hass, result, wifi)
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == STEP_PROVISIONING
-    await hass.async_block_till_done()
-    return await _configure(hass, result, None)
-
-
-async def _retry(hass: HomeAssistant, result: Any) -> Any:
-    """Choose retry on the failure form, and wait out the run it starts."""
-    result = await _configure(hass, result, {FIELD_ACTION: PROVISIONING_ACTION_RETRY})
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    await hass.async_block_till_done()
-    return await _configure(hass, result, None)
 
 
 async def _confirm(hass: HomeAssistant, result: Any) -> Any:
@@ -514,17 +386,6 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def cloud_offered() -> Generator[None]:
-    """Offer the cloud next to local control, as the flow does once it is turned on.
-
-    Shipped off, so the tests about the cloud path and the choice itself ask
-    for it; every other test runs the flow as the user gets it.
-    """
-    with patch("custom_components.esp_weaver.flows.flow.CLOUD_CONTROL_ENABLED", True):
-        yield
-
-
-@pytest.fixture
 def discovered() -> Generator[AsyncMock]:
     """What mDNS turns up. Nothing, until a test says otherwise."""
     with patch(
@@ -551,9 +412,7 @@ def security() -> Generator[MagicMock]:
 @pytest.fixture
 def node() -> Generator[MagicMock]:
     """The device on the other end of the local read. A switch, unless told."""
-    with patch(
-        "custom_components.esp_weaver.iot.client.node_reader.ESPLocalCtrlClient"
-    ) as client_class:
+    with patch("aioespweaver.client.node_reader.ESPLocalCtrlClient") as client_class:
         client = client_class.return_value
         client.connect = AsyncMock(return_value=True)
         client.get_property_values = AsyncMock(
@@ -569,34 +428,8 @@ def one_device(discovered: AsyncMock, security: MagicMock) -> None:
     discovered.return_value = [_advertised()]
 
 
-@pytest.fixture
-def cli(monkeypatch: pytest.MonkeyPatch) -> Generator[MagicMock]:
-    """The RainMaker tool: signed in, one device, its config stored.
-
-    The flow waits between its attempts at the cloud, minutes in all for a
-    device that never turns up; the waits are made instant rather than the
-    attempts fewer, so the counts asserted below are the real ones.
-    """
-    monkeypatch.setattr(cloud_module, "CLOUD_CONFIG_WAIT_INTERVAL", 0)
-    monkeypatch.setattr(cloud_module, "CLOUD_DEVICE_FETCH_INTERVAL", 0)
-    monkeypatch.setattr(provisioning_module, "PROVISION_POLL_INTERVAL", 0)
-    with patch(
-        "custom_components.esp_weaver.flows.cloud.RainMakerCLIClient"
-    ) as client_class:
-        client = client_class.return_value
-        client.check_login_status = AsyncMock(return_value={"logged_in": True})
-        client.login = AsyncMock(return_value={"success": True})
-        client.logout = AsyncMock()
-        client.get_rainmaker_devices = AsyncMock(return_value=[CLOUD_DEVICE])
-        client.get_node_details = AsyncMock(return_value=CLOUD_NODE_CONFIG)
-        client.provision_device = AsyncMock(
-            return_value={"success": True, "node_id": "NEW123"}
-        )
-        yield client
-
-
 class TestOpening:
-    """The first steps: the upload offer, then the product, then the connection."""
+    """The first steps: the upload offer, then the product."""
 
     async def test_the_flow_opens_on_the_profile_step(
         self, hass: HomeAssistant
@@ -607,41 +440,11 @@ class TestOpening:
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == STEP_USER
         assert result["last_step"] is False
-        # A profile of the user's own to import, all of it optional. Reading
-        # the repository from a pull request is held back in this release.
+        # A profile of the user's own to import, all of it optional.
         assert set(result["data_schema"].schema) == {
             FIELD_PROFILE_FILE,
             FIELD_OVERWRITE,
         }
-
-    @pytest.mark.usefixtures("repository_source_offered")
-    async def test_the_pull_request_field_is_offered_once_turned_on(
-        self, hass: HomeAssistant
-    ) -> None:
-        """The field is a switch away, not a rewrite."""
-        result = await _open(hass)
-
-        assert set(result["data_schema"].schema) == {
-            FIELD_PROFILE_FILE,
-            FIELD_OVERWRITE,
-            FIELD_REPOSITORY_SOURCE,
-        }
-
-    async def test_a_pull_request_sent_while_held_back_is_refused(
-        self, hass: HomeAssistant, own_config_dir: Path
-    ) -> None:
-        """Without the field, a value for it does not reach the step at all."""
-        with (
-            patch(
-                "custom_components.esp_weaver.flows.flow.async_refresh_catalog",
-                new_callable=AsyncMock,
-            ) as refresh,
-            pytest.raises(InvalidData),
-        ):
-            await _configure(hass, await _open(hass), {FIELD_REPOSITORY_SOURCE: "123"})
-
-        refresh.assert_not_awaited()
-        assert (await async_get_mirror(hass)).source is None
 
     async def test_skipping_it_reaches_the_product_steps(
         self, hass: HomeAssistant, discovered: AsyncMock
@@ -698,208 +501,54 @@ class TestOpening:
         assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
 
 
-class TestAProfileAnUpdateWouldDelete:
-    """A profile left in the integration's own directory, which updating wipes.
-
-    The repair raised for it carries the warning. The flow does not repeat it:
-    the profile works today, and the user came here to add a device.
-    """
+class TestMultipleBuiltinVendors:
+    """Multiple vendors shipped in ``esp-weaver-profiles`` are all offered."""
 
     @pytest.fixture
-    def stray_profile(
+    def multi_vendor_builtins(
         self,
-        stray_profiles_load: None,
+        real_builtin_profiles: None,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Leave a profile where updating the integration would delete it."""
+        """Populate a temporary built-in package directory with two vendors."""
         (tmp_path / "espressif").mkdir()
         (tmp_path / "espressif" / "switch.yaml").write_text(
             _profile(vendor="espressif", product="switch", label=None)
         )
-        (tmp_path / "my_light.yaml").write_text(
+        (tmp_path / "acme").mkdir()
+        (tmp_path / "acme" / "my_light.yaml").write_text(
             _profile(
                 vendor="acme",
                 product="my_light",
                 label=None,
-                device_type="esp.device.stray",
+                device_type="esp.device.custom",
             )
         )
         monkeypatch.setattr(loader_module, "PROFILE_DIR", tmp_path)
 
-    async def test_it_does_not_interrupt_adding_a_device(
-        self, hass: HomeAssistant, stray_profile: None
+    async def test_all_builtin_vendors_are_offered_without_repairs(
+        self, hass: HomeAssistant, multi_vendor_builtins: None
     ) -> None:
-        """The profile is offered like any other, and the flow carries on."""
+        """Every vendor in the built-in package appears in the vendor list."""
         result = await _configure(hass, await _open(hass), {})
 
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == STEP_PROFILE_VENDOR
-
-
-@pytest.mark.usefixtures("repository_source_offered")
-class TestFollowingARepositoryRef:
-    """The first step's field naming a pull request to read the repository from.
-
-    The field is held back in this release, so these tests turn it on.
-    """
-
-    @pytest.fixture(autouse=True)
-    def _config_dir(self, own_config_dir: Path) -> None:
-        """Keep the repository copy this test writes to itself."""
-
-    async def test_nothing_typed_leaves_the_published_index_followed(
-        self, hass: HomeAssistant
-    ) -> None:
-        """The plain case costs nothing: no GitHub call, no store write."""
-        await _at_vendor(hass)
-
-        assert (await async_get_mirror(hass)).source is None
-
-    async def test_a_pull_request_is_read_and_its_products_listed(
-        self, hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """Typing a number lists the pull request's vendor, and the form says so."""
-        serve_ref(aioclient_mock, product_doc())
-
-        result = await _configure(
-            hass, await _open(hass), {FIELD_REPOSITORY_SOURCE: "123"}
-        )
-
-        assert result["step_id"] == STEP_PROFILE_VENDOR
-        assert "acme" in _lines(result)
-        note = result["description_placeholders"]["repository"]
-        assert "#123" in note
-        assert COMMIT[:7] in note
-        # The index, once, on the first step; the vendor step did not ask again.
-        assert aioclient_mock.call_count == 1
-        assert (await async_get_mirror(hass)).source == "#123"
-
-    async def test_what_is_followed_is_suggested_next_time(
-        self, hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """The field shows what the copy follows, so it can be seen and cleared."""
-        serve_ref(aioclient_mock, product_doc())
-        await _configure(hass, await _open(hass), {FIELD_REPOSITORY_SOURCE: "123"})
-
-        result = await _open(hass)
-
-        [field] = [
-            key
-            for key in result["data_schema"].schema
-            if key == FIELD_REPOSITORY_SOURCE
-        ]
-        assert field.description == {"suggested_value": "#123"}
-
-    async def test_a_source_followed_but_never_read_says_so(
-        self, hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """A copy set to a pull request it could not read yet names the gap."""
-        serve_ref(aioclient_mock, published=False)
-        mirror = await async_get_mirror(hass)
-        await mirror.async_follow(RepositoryRef.parse("123"))
-
-        # The same source again is not read from the first step; the vendor
-        # step tries, and GitHub is not answering.
-        result = await _configure(
-            hass, await _open(hass), {FIELD_REPOSITORY_SOURCE: "123"}
-        )
-
-        assert result["step_id"] == STEP_PROFILE_VENDOR
-        note = result["description_placeholders"]["repository"]
-        assert "#123" in note
-        assert "has not been read successfully" in note
-
-    async def test_clearing_the_field_follows_the_published_index_again(
-        self, hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """An empty field is the published repository, whatever was followed."""
-        serve_ref(aioclient_mock, product_doc())
-        await _configure(hass, await _open(hass), {FIELD_REPOSITORY_SOURCE: "123"})
-
-        result = await _configure(hass, await _open(hass), {})
-
-        assert result["step_id"] == STEP_PROFILE_VENDOR
-        assert (await async_get_mirror(hass)).source is None
-        assert "#123" not in result["description_placeholders"]["repository"]
-
-    async def test_something_that_is_not_a_ref_is_refused_on_the_field(
-        self, hass: HomeAssistant
-    ) -> None:
-        """A typo is caught before anything is asked of GitHub."""
-        result = await _configure(
-            hass, await _open(hass), {FIELD_REPOSITORY_SOURCE: "acme:add-plug"}
-        )
-
-        assert result["step_id"] == STEP_USER
-        assert result["errors"] == {
-            FIELD_REPOSITORY_SOURCE: ERROR_REPOSITORY_SOURCE_INVALID
-        }
-        assert (await async_get_mirror(hass)).source is None
-
-    async def test_a_ref_github_cannot_serve_is_refused_and_not_kept(
-        self, hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """A wrong number is said so here, and the copy follows what it did."""
-        serve_ref(aioclient_mock, product_doc())
-        await _configure(hass, await _open(hass), {FIELD_REPOSITORY_SOURCE: "123"})
-        serve_ref(aioclient_mock, pull=9, published=False)
-
-        result = await _configure(
-            hass, await _open(hass), {FIELD_REPOSITORY_SOURCE: "9"}
-        )
-
-        assert result["step_id"] == STEP_USER
-        assert result["errors"] == {
-            FIELD_REPOSITORY_SOURCE: ERROR_REPOSITORY_SOURCE_UNREACHABLE
-        }
-        placeholders = result["description_placeholders"]
-        assert placeholders["source"] == "#9"
-        assert "no index on GitHub yet" in placeholders["error"]
-        assert (await async_get_mirror(hass)).source == "#123"
-
-    async def test_a_ref_whose_files_ci_would_refuse_is_refused_here(
-        self, hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """The vendor reads the same refusal the pull request shows."""
-        serve_ref(
-            aioclient_mock,
-            error=(
-                "vendors/acme/classic/plug.yaml: label 'Padded ' starts or ends "
-                "with whitespace"
-            ),
-        )
-
-        result = await _configure(
-            hass, await _open(hass), {FIELD_REPOSITORY_SOURCE: "123"}
-        )
-
-        assert result["errors"] == {
-            FIELD_REPOSITORY_SOURCE: ERROR_REPOSITORY_SOURCE_UNREACHABLE
-        }
-        assert "whitespace" in result["description_placeholders"]["error"]
-        assert (await async_get_mirror(hass)).source is None
+        assert _lines(result) == ["acme", "espressif"]
+        assert [
+            issue_id
+            for domain, issue_id in ir.async_get(hass).issues
+            if domain == DOMAIN
+        ] == []
 
 
 class TestChoosingTheProduct:
     """The two steps asking which product the device is: vendor, then product.
 
-    The list is every copy the catalog can offer, nothing in it is preselected,
-    and a choice that cannot be fetched is refused on the form rather than
-    binding a device to nothing.
+    The list is every copy the catalog can offer, and nothing in it is
+    preselected.
     """
-
-    async def test_an_unreachable_repository_is_noted_on_the_form(
-        self, hass: HomeAssistant
-    ) -> None:
-        """A repository that did not answer is said so, not hidden.
-
-        The tests run with the index fetch failing (see conftest), which is
-        what an unreachable repository looks like.
-        """
-        result = await _at_vendor(hass)
-
-        assert result["description_placeholders"]["repository"]
 
     async def test_the_shipped_products_are_all_offered(
         self, hass: HomeAssistant
@@ -1016,12 +665,12 @@ class TestChoosingTheProduct:
         """Not a shipped product, not what the firmware calls itself, no vendor."""
         result = await _at_vendor(hass)
         vendor_field = next(iter(result["data_schema"].schema))
-        assert vendor_field.default is vol.UNDEFINED
+        assert vendor_field.default is probatio.UNDEFINED
 
         result = await _configure(hass, result, {FIELD_VENDOR: "espressif"})
 
         selector_field = next(iter(result["data_schema"].schema))
-        assert selector_field.default is vol.UNDEFINED
+        assert selector_field.default is probatio.UNDEFINED
 
     async def test_the_list_can_be_filtered_by_typing(
         self, hass: HomeAssistant
@@ -1203,25 +852,6 @@ class TestChoosingTheProduct:
             "Light-T1  [light_b.yaml]",
         ]
 
-    @pytest.mark.usefixtures("repository_source_offered")
-    async def test_the_repository_is_named_by_the_pull_request_it_follows(
-        self, hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """Its author looks for the pull request's lines, so they say so."""
-        products, _ = scan_builtin(SOURCE_BUILTIN)
-        switch = next(p for p in products if p.id == "espressif/switch")
-        assert switch.content is not None
-        serve_ref(aioclient_mock, {**switch.content, "product_label": "Switch, fixed"})
-        result = await _configure(
-            hass, await _open(hass), {FIELD_REPOSITORY_SOURCE: "123"}
-        )
-
-        result = await _configure(hass, result, {FIELD_VENDOR: "espressif"})
-
-        offered = _lines(result)
-        assert "Switch-*  [built-in]" in offered
-        assert "Switch, fixed-*  [pull request #123]" in offered
-
     async def test_a_product_not_in_the_list_is_refused(
         self, hass: HomeAssistant
     ) -> None:
@@ -1230,42 +860,6 @@ class TestChoosingTheProduct:
 
         assert result["step_id"] == STEP_PROFILE_SELECT
         assert result["errors"] == {"base": ERROR_PROFILE_UNKNOWN}
-
-    async def test_a_repository_product_that_cannot_be_fetched_is_refused(
-        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A device is never bound to content nobody has seen."""
-        listed = ProductCandidate(
-            vendor="acme",
-            product="bulb",
-            label="Acme Bulb",
-            source=SOURCE_REPO,
-            hash="0123456789abcdef",
-            location="vendors/acme/classic/bulb.yaml",
-            url="https://example.invalid/vendors/acme/classic/bulb.yaml",
-        )
-
-        async def _online(hass: HomeAssistant) -> tuple[list, str]:
-            return [listed], ""
-
-        async def _refuse(
-            hass: HomeAssistant, candidate: ProductCandidate, timeout: Any = None
-        ) -> ProductCandidate:
-            raise CatalogError("HTTP 404")
-
-        monkeypatch.setattr(mirror_module, "async_fetch_index", _online)
-        # The listing is offered on the index's word; picking it tries the
-        # file, which fails.
-        monkeypatch.setattr(mirror_module, "async_download_candidate", _refuse)
-        result = await _at_vendor(hass)
-        assert "acme" in _lines(result)
-        result = await _configure(hass, result, {FIELD_VENDOR: "acme"})
-        assert _lines(result) == ["Acme Bulb"]
-
-        result = await _configure(hass, result, {FIELD_PROFILE: "Acme Bulb"})
-
-        assert result["step_id"] == STEP_PROFILE_SELECT
-        assert result["errors"] == {"base": ERROR_PROFILE_FETCH_FAILED}
 
 
 class TestGoingBack:
@@ -1367,46 +961,19 @@ class TestGoingBack:
         assert result["errors"] == {"base": error}
 
 
-class TestTheConnectionChoice:
-    """Local or cloud, asked only while the cloud is offered.
+class TestAfterTheProduct:
+    """The product step leads straight to the network."""
 
-    Shipped with local control alone, so the question is skipped and the
-    product step leads to the network. The step and its text stay for when the
-    cloud is turned back on.
-    """
-
-    async def test_it_is_not_asked_while_only_local_control_is_offered(
+    async def test_choosing_a_product_looks_for_devices(
         self, hass: HomeAssistant, discovered: AsyncMock
     ) -> None:
-        """One choice is no choice; the user is not made to click through it."""
+        """Nothing is asked between the product and the search."""
         result = await _at_local(hass)
 
         # Straight to the network, and out again: no form in between.
         discovered.assert_awaited_once()
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == ABORT_NO_DEVICES
-
-    @pytest.mark.usefixtures("cloud_offered")
-    async def test_it_is_asked_once_the_cloud_is_offered(
-        self, hass: HomeAssistant, discovered: AsyncMock
-    ) -> None:
-        """With two ways to reach the device, the product step leads here."""
-        result = await _at_connection(hass)
-
-        discovered.assert_not_awaited()
-        assert set(result["data_schema"].schema) == {CONF_CONNECTION_MODE}
-
-    @pytest.mark.usefixtures("cloud_offered")
-    async def test_choosing_the_network_reaches_the_device(
-        self, hass: HomeAssistant, discovered: AsyncMock, security: MagicMock
-    ) -> None:
-        """The local answer leads where the flow goes on its own otherwise."""
-        discovered.return_value = [_advertised()]
-
-        result = await _go_local(hass, await _at_connection(hass))
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == STEP_DEVICE_SETUP
 
 
 class TestLocalDiscovery:
@@ -1493,6 +1060,36 @@ class TestLocalDiscovery:
         assert placeholders["matched"] == "Devices matching **acme › Bulb-A1**: 2"
         assert placeholders["silent_note"].endswith("provided): 1")
         assert "Other device" in placeholders["silent_note"]
+
+    async def test_device_list_localizes_product_and_other_device_in_chinese(
+        self,
+        hass: HomeAssistant,
+        own_config_dir: Path,
+        discovered: AsyncMock,
+        security: MagicMock,
+    ) -> None:
+        """Under zh-Hans, both matched and silent devices use Chinese labels."""
+        hass.config.language = "zh-Hans"
+        profile = (
+            _profile(model=MODEL_GENERIC)
+            + "vendor_labels:\n  zh-Hans: 艾克米\n"
+            + "product_labels:\n  zh-Hans: 灯泡\n"
+        )
+        _write_profile(own_config_dir, "bulb.yaml", profile)
+        discovered.return_value = [
+            _advertised("star", "10.0.0.1", name=None, model=MODEL_GENERIC),
+            _advertised("old", "10.0.0.2", name=None, model=None),
+        ]
+
+        result = await _at_device_list(hass, "acme", "local:bulb.yaml")
+
+        assert _options(result) == {
+            "star": "灯泡-*-1",
+            "old": "其他设备-1",
+        }
+        placeholders = result["description_placeholders"]
+        assert "艾克米 › 灯泡-\\*" in placeholders["matched"]
+        assert "其他设备" in placeholders["silent_note"]
 
     async def test_a_star_product_is_for_devices_reporting_the_star_model(
         self,
@@ -1604,7 +1201,7 @@ class TestDeviceSetup:
         discovered.return_value = [_advertised()]
         result = await _at_device_list(hass)
 
-        with pytest.raises(vol.Invalid):
+        with pytest.raises(probatio.Invalid):
             await _select(hass, result, "invalid_node_id")
 
     async def test_a_device_without_security_is_read_straight_away(
@@ -1625,7 +1222,6 @@ class TestDeviceSetup:
             CONF_PORT: TEST_PORT,
             CONF_NODE_ID: TEST_NODE_ID,
             CONF_SECURITY_VERSION: 0,
-            CONF_CONNECTION_MODE: CONNECTION_MODE_LOCAL,
             CONF_IDENTITY_ADVERTISED: True,
         }
         assert result["result"].unique_id == TEST_NODE_ID
@@ -1699,7 +1295,7 @@ class TestDeviceSetup:
 
     @pytest.mark.parametrize(
         "failure",
-        [TimeoutError("timeout"), OSError("network")],
+        [TimeoutError("timeout"), DeviceConnectionError("network")],
         ids=["timeout", "network"],
     )
     async def test_a_device_that_did_not_answer_in_the_scan_is_asked_again(
@@ -1852,36 +1448,19 @@ class TestPopInput:
         assert result["type"] is FlowResultType.FORM
         assert result["errors"] == {"base": ERROR_INVALID_POP}
 
-    @pytest.mark.parametrize(
-        "failure",
-        [
-            ConnectionError("Connection refused"),
-            TimeoutError("Timed out"),
-            OSError("Network unreachable"),
-            RuntimeError("Connection Failure"),
-            ValueError("bad public key"),
-            DecodeError("truncated frame"),
-            InvalidTag(),
-        ],
-        ids=[
-            "refused",
-            "timeout",
-            "unreachable",
-            "transport",
-            "key",
-            "frame",
-            "tag",
-        ],
-    )
     async def test_a_device_that_cannot_be_reached_is_not_blamed_on_the_pop(
         self,
         hass: HomeAssistant,
         pop_form: Any,
         security: MagicMock,
-        failure: Exception,
     ) -> None:
-        """A dropped connection says nothing about the code that was typed."""
-        security.test_pop_connection.side_effect = failure
+        """A dropped connection says nothing about the code that was typed.
+
+        Which failures of a handshake count as one is the library's to say.
+        """
+        security.test_pop_connection.side_effect = DeviceConnectionError(
+            "Connection Failure"
+        )
 
         result = await _configure(hass, pop_form, {CONF_CUSTOM_POP: TEST_POP})
 
@@ -1908,9 +1487,7 @@ class TestNeoDevice:
     @pytest.fixture
     def neo_node(self) -> Generator[MagicMock]:
         """The Neo switch on the other end of the local read."""
-        with patch(
-            "custom_components.esp_weaver.iot.client.node_reader.RMakerNeoClient"
-        ) as client_class:
+        with patch("aioespweaver.client.node_reader.RMakerNeoClient") as client_class:
             client = client_class.return_value
             client.connect = AsyncMock(return_value=True)
             # As the Neo client hands them over: parsed, in the classic shape.
@@ -2161,29 +1738,6 @@ class TestNeoDevice:
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert result["options"][OPTION_PROFILE]["hash"] == hashes[bound]
-
-    async def test_every_file_of_the_product_is_fetched_when_it_is_picked(
-        self, hass: HomeAssistant, own_config_dir: Path, both_kinds: None
-    ) -> None:
-        """Which device will be picked is not known yet, so all of them are in hand."""
-        _write_plug(own_config_dir, "", GROUP_CLASSIC, GROUP_NEO)
-        fetched: list[str] = []
-
-        async def _fetch(hass: HomeAssistant, candidate: Any) -> Any:
-            fetched.append(candidate.location)
-            return candidate
-
-        with patch(
-            "custom_components.esp_weaver.flows.profile_choice.async_fetch_content",
-            _fetch,
-        ):
-            await _pick(hass, await _at_vendor(hass), "acme", "Plug-*")
-
-        assert sorted(fetched) == [
-            "acme/classic/plug.yaml",
-            "acme/neo/plug.yaml",
-            "acme/plug.yaml",
-        ]
 
     async def test_another_device_picked_after_going_back_gets_its_own_file(
         self,
@@ -2480,7 +2034,7 @@ class TestSetupSummary:
         result = await _select(hass, await _at_device_list(hass))
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
-        binding = ProfileBinding.from_entry(result["result"])
+        binding = binding_of(result["result"])
         assert binding is not None
         assert binding.id == SWITCH_PRODUCT
         store = await async_get_store(hass)
@@ -2670,9 +2224,6 @@ class TestServerRenderedMessages:
 
     EXPECTED: ClassVar[dict[str, set[str]]] = {
         MESSAGE_PROFILE_IMPORTED: {"filename"},
-        MESSAGE_DEVICE_ONLINE: set(),
-        MESSAGE_DEVICE_OFFLINE: set(),
-        MESSAGE_REPOSITORY_OFFLINE: set(),
         **{f"{MESSAGE_SOURCE_PREFIX}{source}": set() for source in SOURCE_ORDER},
         **{f"{MESSAGE_MISMATCH_PREFIX}{reason}": set() for reason in (MISFIT_MODEL,)},
     }
@@ -2696,24 +2247,29 @@ class TestServerRenderedMessages:
             }
             assert named == placeholders, f"{catalogue} common.{key}"
 
-    @pytest.mark.usefixtures("cloud_offered")
     async def test_the_message_follows_the_servers_language(
-        self, hass: HomeAssistant, cli: MagicMock
+        self, hass: HomeAssistant, own_config_dir: Path
     ) -> None:
         """The label is built here, so it is the server's language it follows."""
         await hass.config.async_update(language="zh-Hans")
         root = Path(__file__).parents[2] / "custom_components" / DOMAIN
         text = (root / "translations" / "zh-Hans.json").read_text(encoding="utf-8")
-        online = json.loads(text)[COMMON_CATEGORY][MESSAGE_DEVICE_ONLINE]
-        assert online != "Online"
-        cli.get_rainmaker_devices.return_value = [CLOUD_DEVICE]
-
-        result = await _configure(
-            hass, await _at_cloud_actions(hass), {FIELD_ACTION: CLOUD_ACTION_EXISTING}
+        custom = json.loads(text)[COMMON_CATEGORY][f"{MESSAGE_SOURCE_PREFIX}local"]
+        assert custom != "custom file"
+        products, _ = scan_builtin(SOURCE_BUILTIN)
+        switch = next(p for p in products if p.id == "espressif/switch")
+        assert switch.content is not None
+        _write_profile(
+            own_config_dir,
+            "switch.yaml",
+            yaml.safe_dump({**switch.content, "product_label": "My switch"}),
         )
 
-        assert result["step_id"] == STEP_CLOUD_DEVICE_SELECT
-        assert _options(result) == {"ABC123": f"Test Device (ABC123) - {online}"}
+        result = await _configure(
+            hass, await _at_vendor(hass), {FIELD_VENDOR: "espressif"}
+        )
+
+        assert [line for line in _lines(result) if line.endswith(f"[{custom}]")]
 
 
 class TestDeviceNaming:
@@ -2859,6 +2415,22 @@ class TestDeviceNaming:
 
         assert result["title"] == "Other device"
 
+    async def test_a_node_config_that_names_nothing_is_localized_in_chinese(
+        self, hass: HomeAssistant, acme: None, node: MagicMock, discovered: AsyncMock
+    ) -> None:
+        """The fallback entry title follows Home Assistant's language."""
+        hass.config.language = "zh-Hans"
+        node.get_property_values.return_value = _properties(
+            {
+                "devices": [{"type": "esp.device.lightbulb", "params": []}],
+                "info": {"model": "T1"},
+            }
+        )
+
+        result = await self._added(hass, discovered, None)
+
+        assert result["title"] == "其他设备"
+
     async def test_the_node_outranks_the_name_advertised_over_mdns(
         self, hass: HomeAssistant, acme: None, discovered: AsyncMock
     ) -> None:
@@ -2898,28 +2470,6 @@ class TestDeviceNaming:
 
         assert result["title"] == "Light"
 
-    @pytest.mark.usefixtures("cloud_offered")
-    async def test_a_cloud_device_keeps_its_marker(
-        self, hass: HomeAssistant, own_config_dir: Path, cli: MagicMock
-    ) -> None:
-        """The suffix that tells a cloud entry from a local one stays."""
-        _write_profile(own_config_dir, "bulb.yaml", _profile(vendor="acme"))
-        cli.get_rainmaker_devices.return_value = [
-            CloudDeviceInfo(node_id="ABC123", name="", connected=True)
-        ]
-        cli.get_node_details.return_value = self.BULB_CONFIG
-        result = await _pick(hass, await _at_vendor(hass), "acme", "local:bulb.yaml")
-        result = await _configure(
-            hass, result, {CONF_CONNECTION_MODE: CONNECTION_MODE_CLOUD}
-        )
-        result = await _configure(hass, result, LOGIN)
-        result = await _configure(hass, result, {FIELD_ACTION: CLOUD_ACTION_EXISTING})
-        result = await _select(hass, result, "ABC123")
-
-        result = await _confirm(hass, result)
-
-        assert result["title"] == "Light (Cloud)"
-
     async def test_the_pop_form_names_the_device_by_its_line_in_the_list(
         self,
         hass: HomeAssistant,
@@ -2940,613 +2490,6 @@ class TestDeviceNaming:
 
         assert result["step_id"] == STEP_POP_INPUT
         assert result["description_placeholders"]["device_name"] == "Bulb-T1-2"
-
-
-@pytest.mark.usefixtures("cloud_offered")
-class TestCloudLogin:
-    """Signing in to RainMaker."""
-
-    async def test_choosing_the_cloud_asks_for_the_account(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Nothing can be read from the account before it is signed in to."""
-        cli.check_login_status.return_value = {"logged_in": False}
-
-        result = await _configure(
-            hass,
-            await _at_connection(hass),
-            {CONF_CONNECTION_MODE: CONNECTION_MODE_CLOUD},
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == STEP_RAINMAKER_LOGIN
-
-    async def test_signing_in_leads_to_the_choice_of_what_to_add(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The plain case."""
-        cli.check_login_status.return_value = {"logged_in": False}
-
-        result = await _at_cloud_actions(hass)
-
-        assert result["type"] is FlowResultType.FORM
-        cli.login.assert_awaited_once_with(LOGIN[CONF_EMAIL], LOGIN[CONF_PASSWORD])
-
-    async def test_a_refused_login_is_said_on_the_form(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Wrong credentials are corrected on the form, not by starting over."""
-        cli.check_login_status.return_value = {"logged_in": False}
-        cli.login.return_value = {"success": False, "error": "Invalid credentials"}
-        result = await _configure(
-            hass,
-            await _at_connection(hass),
-            {CONF_CONNECTION_MODE: CONNECTION_MODE_CLOUD},
-        )
-
-        result = await _configure(hass, result, LOGIN)
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == STEP_RAINMAKER_LOGIN
-        assert result["errors"] == {"base": ERROR_RAINMAKER_LOGIN_FAILED}
-
-    async def test_an_empty_form_without_a_session_is_refused(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Nothing to sign in with, and nothing signed in already."""
-        cli.check_login_status.return_value = {"logged_in": False}
-        result = await _configure(
-            hass,
-            await _at_connection(hass),
-            {CONF_CONNECTION_MODE: CONNECTION_MODE_CLOUD},
-        )
-
-        result = await _configure(hass, result, {CONF_EMAIL: "", CONF_PASSWORD: ""})
-
-        assert result["step_id"] == STEP_RAINMAKER_LOGIN
-        assert result["errors"] == {"base": ERROR_RAINMAKER_NOT_LOGGED_IN}
-        cli.login.assert_not_awaited()
-
-    async def test_a_session_the_tool_still_has_is_used(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The tool keeps its own session; the form is only used when it is gone."""
-        result = await _at_cloud_actions(hass)
-
-        assert result["type"] is FlowResultType.FORM
-        cli.login.assert_not_awaited()
-        cli.logout.assert_not_awaited()
-
-    async def test_a_session_for_the_same_account_is_kept_whatever_the_case(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Typing the address in another case is not asking for another account."""
-        cli.check_login_status.return_value = {
-            "logged_in": True,
-            "email": LOGIN[CONF_EMAIL].lower(),
-        }
-        result = await _configure(
-            hass,
-            await _at_connection(hass),
-            {CONF_CONNECTION_MODE: CONNECTION_MODE_CLOUD},
-        )
-
-        result = await _configure(
-            hass, result, {**LOGIN, CONF_EMAIL: LOGIN[CONF_EMAIL].upper()}
-        )
-
-        assert result["step_id"] == STEP_CLOUD_ACTION_SELECT
-        cli.logout.assert_not_awaited()
-        cli.login.assert_not_awaited()
-
-    async def test_a_session_for_another_account_is_ended_first(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The account typed is the one signed in, not whoever signed in last.
-
-        The tool will not take new credentials while it holds a session, and
-        asks on a terminal nobody is at; so the session is ended, then the
-        typed account is signed in.
-        """
-        cli.check_login_status.return_value = {
-            "logged_in": True,
-            "email": "someone.else@example.com",
-        }
-        result = await _configure(
-            hass,
-            await _at_connection(hass),
-            {CONF_CONNECTION_MODE: CONNECTION_MODE_CLOUD},
-        )
-
-        result = await _configure(hass, result, LOGIN)
-
-        assert result["step_id"] == STEP_CLOUD_ACTION_SELECT
-        cli.logout.assert_awaited_once()
-        cli.login.assert_awaited_once_with(LOGIN[CONF_EMAIL], LOGIN[CONF_PASSWORD])
-
-
-@pytest.mark.usefixtures("cloud_offered")
-class TestCloudDevices:
-    """Adding a device the account already has."""
-
-    async def test_the_accounts_devices_are_listed(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Named, with the node id to tell two alike apart, and whether online."""
-        cli.get_rainmaker_devices.return_value = [
-            CLOUD_DEVICE,
-            CloudDeviceInfo(node_id="DEF456", name="Other", connected=False),
-        ]
-
-        result = await _configure(
-            hass, await _at_cloud_actions(hass), {FIELD_ACTION: CLOUD_ACTION_EXISTING}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == STEP_CLOUD_DEVICE_SELECT
-        assert _options(result) == {
-            "ABC123": "Test Device (ABC123) - Online",
-            "DEF456": "Other (DEF456) - Offline",
-        }
-        assert result["description_placeholders"]["device_count"] == "2"
-
-    async def test_an_empty_account_ends_the_flow(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Asked more than once, since an empty answer is also how the API stumbles."""
-        cli.get_rainmaker_devices.return_value = []
-
-        result = await _configure(
-            hass, await _at_cloud_actions(hass), {FIELD_ACTION: CLOUD_ACTION_EXISTING}
-        )
-
-        assert result["type"] is FlowResultType.ABORT
-        assert result["reason"] == ABORT_NO_DEVICES
-        assert cli.get_rainmaker_devices.await_count == CLOUD_DEVICE_FETCH_ATTEMPTS
-
-    async def test_an_api_that_errors_is_treated_as_an_empty_account(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Retried like an empty answer, and given up on the same way."""
-        cli.get_rainmaker_devices.side_effect = RuntimeError("API timeout")
-
-        result = await _configure(
-            hass, await _at_cloud_actions(hass), {FIELD_ACTION: CLOUD_ACTION_EXISTING}
-        )
-
-        assert result["type"] is FlowResultType.ABORT
-        assert result["reason"] == ABORT_NO_DEVICES
-
-    async def test_devices_already_added_are_not_offered_again(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The one device in the account is already an entry."""
-        _already_added(hass, "ABC123")
-
-        result = await _configure(
-            hass, await _at_cloud_actions(hass), {FIELD_ACTION: CLOUD_ACTION_EXISTING}
-        )
-
-        assert result["type"] is FlowResultType.ABORT
-        assert result["reason"] == ABORT_NO_NEW_DEVICES
-
-    async def test_a_value_not_in_the_list_never_reaches_the_flow(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The dropdown is closed: Home Assistant refuses anything else first."""
-        result = await _configure(
-            hass, await _at_cloud_actions(hass), {FIELD_ACTION: CLOUD_ACTION_EXISTING}
-        )
-
-        with pytest.raises(vol.Invalid):
-            await _select(hass, result, "NONEXISTENT_DEVICE")
-
-    async def test_choosing_a_device_creates_a_cloud_entry(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Reached through the account, so the entry says so and holds no address."""
-        result = await _configure(
-            hass, await _at_cloud_actions(hass), {FIELD_ACTION: CLOUD_ACTION_EXISTING}
-        )
-        result = await _select(hass, result, "ABC123")
-
-        result = await _confirm(hass, result)
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["title"] == "Switch (Cloud)"
-        assert result["data"] == {
-            CONF_NODE_ID: "ABC123",
-            CONF_CONNECTION_MODE: CONNECTION_MODE_CLOUD,
-            "rainmaker_region": "global",
-        }
-        assert result["result"].unique_id == "ABC123"
-
-
-@pytest.mark.usefixtures("cloud_offered")
-class TestWaitingForTheNodeConfig:
-    """An entry is not created before the cloud can describe the node."""
-
-    async def _pick_the_device(self, hass: HomeAssistant) -> Any:
-        """Choose the account's one device, which starts the wait."""
-        result = await _configure(
-            hass, await _at_cloud_actions(hass), {FIELD_ACTION: CLOUD_ACTION_EXISTING}
-        )
-        return await _select(hass, result, "ABC123")
-
-    async def test_a_config_that_arrives_late_is_waited_for(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Asked again until the cloud has something to say."""
-        cli.get_node_details.side_effect = [None, {}, CLOUD_NODE_CONFIG]
-
-        result = await self._pick_the_device(hass)
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert cli.get_node_details.await_count == 3
-
-    async def test_a_config_that_never_arrives_does_not_hold_the_flow_forever(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The wait runs out, and a node nobody can describe is not added."""
-        cli.get_node_details.return_value = None
-
-        result = await self._pick_the_device(hass)
-
-        assert result["type"] is FlowResultType.ABORT
-        assert result["reason"] == ABORT_NODE_UNREAD
-        assert cli.get_node_details.await_count == CLOUD_CONFIG_WAIT_ATTEMPTS
-
-    async def test_a_cloud_that_errors_is_treated_as_not_ready(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """A failing lookup is retried rather than raised."""
-        cli.get_node_details.side_effect = [
-            RuntimeError("cli exploded"),
-            CLOUD_NODE_CONFIG,
-        ]
-
-        result = await self._pick_the_device(hass)
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-@pytest.mark.usefixtures("cloud_offered")
-class TestProvisioning:
-    """Giving a new device its network and waiting for the account to list it."""
-
-    async def test_choosing_to_provision_asks_for_the_device(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The device is named, not scanned for: see BLE_SCAN_SCHEMA."""
-        result = await _configure(
-            hass, await _at_cloud_actions(hass), {FIELD_ACTION: CLOUD_ACTION_PROVISION}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == STEP_BLE_SCAN
-
-    async def test_an_empty_device_name_is_asked_for_again(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Whitespace is not a name."""
-        result = await _configure(
-            hass, await _at_cloud_actions(hass), {FIELD_ACTION: CLOUD_ACTION_PROVISION}
-        )
-
-        result = await _configure(hass, result, {FIELD_DEVICE_NAME: "  "})
-
-        assert result["step_id"] == STEP_BLE_SCAN
-        assert result["errors"] == {"base": ERROR_INVALID_DEVICE}
-
-    @pytest.mark.parametrize("device_name", ["PROV_123456", "CUSTOM_DEVICE"])
-    async def test_a_named_device_leads_to_the_wifi_form(
-        self, hass: HomeAssistant, cli: MagicMock, device_name: str
-    ) -> None:
-        """A name outside the usual convention is warned about, not refused."""
-        result = await _at_wifi(hass, device_name)
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["description_placeholders"]["device_name"] == device_name
-
-    async def test_a_network_without_a_name_is_asked_for_again(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The SSID is the one thing the device cannot do without."""
-        result = await _configure(
-            hass, await _at_wifi(hass), {**WIFI, FIELD_WIFI_SSID: ""}
-        )
-
-        assert result["step_id"] == STEP_WIFI_CONFIG
-        assert result["errors"] == {"base": ERROR_WIFI_SSID_REQUIRED}
-        cli.provision_device.assert_not_awaited()
-
-    async def test_a_network_without_a_password_is_asked_for_again(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The tool cannot join an open network without a terminal to ask on.
-
-        Given an SSID and no passphrase it drops into an interactive picker
-        and sits there until its timeout; better to say so on the form.
-        """
-        result = await _configure(
-            hass, await _at_wifi(hass), {**WIFI, FIELD_WIFI_PASSWORD: ""}
-        )
-
-        assert result["step_id"] == STEP_WIFI_CONFIG
-        assert result["errors"] == {"base": ERROR_WIFI_PASSWORD_REQUIRED}
-        cli.provision_device.assert_not_awaited()
-
-    async def test_provisioning_shows_progress_while_it_runs(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Minutes of Bluetooth and cloud are not spent holding a form open.
-
-        The run is a task behind a progress dialog naming the device; when
-        it ends, Home Assistant calls the step again and the flow moves on.
-        """
-        started = asyncio.Event()
-        release = asyncio.Event()
-
-        async def slow_provision(**_: Any) -> dict[str, Any]:
-            started.set()
-            await release.wait()
-            return {"success": True, "node_id": "NEW123"}
-
-        cli.provision_device.side_effect = slow_provision
-        cli.get_rainmaker_devices.return_value = [
-            CloudDeviceInfo(node_id="NEW123", name="Provisioned")
-        ]
-
-        result = await _configure(hass, await _at_wifi(hass), WIFI)
-
-        assert result["type"] is FlowResultType.SHOW_PROGRESS
-        assert result["step_id"] == STEP_PROVISIONING
-        assert result["progress_action"] == PROGRESS_PROVISIONING
-        assert result["description_placeholders"] == {"device_name": "PROV_123456"}
-        await started.wait()
-
-        # Asked again while the run is still going: still progress.
-        result = await _configure(hass, result, None)
-        assert result["type"] is FlowResultType.SHOW_PROGRESS
-
-        release.set()
-        await hass.async_block_till_done()
-        result = await _configure(hass, result, None)
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-
-    async def test_a_provisioning_that_fails_offers_retry_or_back(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The tool's own words are shown, and the WiFi details can be corrected."""
-        cli.provision_device.return_value = {
-            "success": False,
-            "error": "BLE connection failed",
-        }
-
-        result = await _provision(hass, await _at_wifi(hass))
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == STEP_PROVISIONING_FAILED
-        assert result["errors"] == {"base": ERROR_PROVISIONING_FAILED}
-        assert result["description_placeholders"]["error"] == "BLE connection failed"
-        cli.provision_device.assert_awaited_once_with(
-            device_name="PROV_123456",
-            ssid="TestWiFi",
-            wifi_password="wifi_pass",
-            pop="",
-        )
-
-    async def test_a_run_that_breaks_is_reported_not_lost(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """A bug in the run reaches the dialog as a failure, with a way on."""
-        cli.provision_device.side_effect = RuntimeError("no adapter")
-
-        result = await _provision(hass, await _at_wifi(hass))
-
-        assert result["step_id"] == STEP_PROVISIONING_FAILED
-        assert result["errors"] == {"base": ERROR_PROVISIONING_FAILED}
-        assert result["description_placeholders"] == {"error": "no adapter"}
-
-    async def test_the_failure_form_is_shown_again_as_it_was(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Reopening the dialog rereads the form; the error is still on it."""
-        cli.provision_device.return_value = {"success": False, "error": "auth"}
-        result = await _provision(hass, await _at_wifi(hass))
-
-        result = await hass.config_entries.flow.async_configure(result["flow_id"])
-
-        assert result["step_id"] == STEP_PROVISIONING_FAILED
-        assert result["errors"] == {"base": ERROR_PROVISIONING_FAILED}
-        assert result["description_placeholders"] == {"error": "auth"}
-
-    async def test_going_back_returns_to_the_wifi_form(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """A wrong password is corrected without starting over."""
-        cli.provision_device.return_value = {"success": False, "error": "auth"}
-        result = await _provision(hass, await _at_wifi(hass))
-
-        result = await _configure(
-            hass, result, {FIELD_ACTION: PROVISIONING_ACTION_BACK}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == STEP_WIFI_CONFIG
-
-    async def test_retrying_provisions_again(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The same details, tried once more."""
-        cli.provision_device.side_effect = [
-            {"success": False, "error": "BLE connection failed"},
-            {"success": True, "node_id": "NEW123"},
-        ]
-        cli.get_rainmaker_devices.return_value = [
-            CloudDeviceInfo(node_id="NEW123", name="Provisioned")
-        ]
-        result = await _provision(hass, await _at_wifi(hass))
-
-        result = await _retry(hass, result)
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert cli.provision_device.await_count == 2
-
-    async def test_a_provisioned_device_becomes_a_cloud_entry(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The node the tool reports is the one added, once the account lists it."""
-        cli.get_rainmaker_devices.return_value = [
-            CLOUD_DEVICE,
-            CloudDeviceInfo(
-                node_id="NEW123", name="Provisioned Device", connected=True
-            ),
-        ]
-
-        result = await _provision(hass, await _at_wifi(hass))
-        result = await _confirm(hass, result)
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["title"] == "Switch (Cloud)"
-        assert result["data"][CONF_NODE_ID] == "NEW123"
-        assert result["data"][CONF_CONNECTION_MODE] == CONNECTION_MODE_CLOUD
-        # The node's configuration was read once, during the run.
-        cli.get_node_details.assert_awaited_once_with("NEW123")
-
-    async def test_a_device_that_appears_later_is_waited_for(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """The tool answers well before the cloud lists the device.
-
-        The first read is the snapshot taken before the tool runs; the polls
-        that follow are what wait for the device.
-        """
-        cli.get_rainmaker_devices.side_effect = [
-            [],
-            [],
-            [],
-            [CloudDeviceInfo(node_id="NEW123", name="New Device", connected=True)],
-        ]
-
-        result = await _provision(hass, await _at_wifi(hass))
-        result = await _confirm(hass, result)
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["data"][CONF_NODE_ID] == "NEW123"
-        assert cli.get_rainmaker_devices.await_count == 4
-
-    async def test_a_device_that_never_appears_is_said_so(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Provisioned, but not in the account: a different problem, named as such."""
-        cli.get_rainmaker_devices.return_value = []
-
-        result = await _provision(hass, await _at_wifi(hass))
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == STEP_PROVISIONING_FAILED
-        assert result["errors"] == {"base": ERROR_PROVISIONING_NOT_IN_CLOUD}
-        # One snapshot, then every poll.
-        assert cli.get_rainmaker_devices.await_count == PROVISION_POLL_ATTEMPTS + 1
-
-    async def test_an_account_that_cannot_be_read_while_waiting_is_asked_again(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """One failed poll is not the device's fault; every poll failing is the end."""
-        cli.get_rainmaker_devices.side_effect = RuntimeError("Cloud API error")
-
-        result = await _provision(hass, await _at_wifi(hass))
-
-        assert result["step_id"] == STEP_PROVISIONING_FAILED
-        assert result["errors"] == {"base": ERROR_PROVISIONING_NOT_IN_CLOUD}
-        assert cli.get_rainmaker_devices.await_count == PROVISION_POLL_ATTEMPTS + 1
-
-    async def test_without_a_node_id_the_new_device_is_the_one_the_account_gained(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """An older tool reports no node id; new means not listed before the run.
-
-        The account already held a node that was never added here. It is not
-        the new one, and is not mistaken for it.
-        """
-        cli.provision_device.return_value = {"success": True, "node_id": None}
-        cli.get_rainmaker_devices.side_effect = [
-            [CLOUD_DEVICE],
-            [CLOUD_DEVICE, CloudDeviceInfo(node_id="DEV1", name="Device 1")],
-        ]
-
-        result = await _provision(hass, await _at_wifi(hass))
-        result = await _confirm(hass, result)
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["data"][CONF_NODE_ID] == "DEV1"
-
-    async def test_without_a_node_id_several_new_devices_are_not_guessed_between(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Two nodes joined the account meanwhile: neither is bound unlooked at.
-
-        The form names them both, so the user can tell which is theirs and
-        add it from the account instead.
-        """
-        _already_added(hass, "ABC123")
-        cli.provision_device.return_value = {"success": True, "node_id": None}
-        cli.get_rainmaker_devices.side_effect = [
-            [CLOUD_DEVICE],
-            [
-                CLOUD_DEVICE,
-                CloudDeviceInfo(node_id="DEV1", name="Device 1"),
-                CloudDeviceInfo(node_id="DEV2", name="Device 2"),
-            ],
-        ]
-
-        result = await _provision(hass, await _at_wifi(hass))
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == STEP_PROVISIONING_FAILED
-        assert result["errors"] == {"base": ERROR_PROVISIONING_AMBIGUOUS}
-        assert result["description_placeholders"] == {"error": "DEV1, DEV2"}
-        assert {e.unique_id for e in hass.config_entries.async_entries(DOMAIN)} == {
-            "ABC123"
-        }
-
-    async def test_without_a_node_id_a_device_already_known_is_not_the_new_one(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """Until the account lists something it did not before, the wait goes on."""
-        _already_added(hass, "ABC123")
-        cli.provision_device.return_value = {"success": True, "node_id": None}
-        cli.get_rainmaker_devices.side_effect = [
-            [CLOUD_DEVICE],
-            [CLOUD_DEVICE],
-            [CLOUD_DEVICE, CloudDeviceInfo(node_id="DEV1", name="Device 1")],
-        ]
-
-        result = await _provision(hass, await _at_wifi(hass))
-        result = await _confirm(hass, result)
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["data"][CONF_NODE_ID] == "DEV1"
-        assert cli.get_rainmaker_devices.await_count == 3
-
-    async def test_an_account_unreadable_before_the_run_falls_back_to_the_entries(
-        self, hass: HomeAssistant, cli: MagicMock
-    ) -> None:
-        """No snapshot to compare with: whatever is not configured here is new."""
-        _already_added(hass, "ABC123")
-        cli.provision_device.return_value = {"success": True, "node_id": None}
-        cli.get_rainmaker_devices.side_effect = [
-            RuntimeError("Cloud API error"),
-            [CLOUD_DEVICE, CloudDeviceInfo(node_id="DEV1", name="Device 1")],
-        ]
-
-        result = await _provision(hass, await _at_wifi(hass))
-        result = await _confirm(hass, result)
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["data"][CONF_NODE_ID] == "DEV1"
 
 
 class TestMarkdownLiteral:
@@ -3641,7 +2584,7 @@ class TestOptionsFlow:
     async def test_a_device_that_advertised_itself_is_held_to_the_model_on_a_rebind(
         self, hass: HomeAssistant, entry: MockConfigEntry, reported: MagicMock
     ) -> None:
-        """An entry without the flag - a cloud device, say - is judged in full."""
+        """An entry without the flag is judged in full."""
         reported.get_reported_config.return_value = (
             {**SWITCH_CONFIG, "info": {"model": "led_light"}},
             SWITCH_PARAMS,
@@ -3692,7 +2635,7 @@ class TestOptionsFlow:
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert entry.options["available_firmware"] == "1.0"
-        binding = ProfileBinding.from_entry(entry)
+        binding = binding_of(entry)
         assert binding is not None
         assert binding.id == "espressif/switch"
         store = await async_get_store(hass)
@@ -3912,15 +2855,14 @@ class TestOptionsFlow:
     async def test_a_node_that_has_not_reported_is_not_rebound_and_the_flow_aborts_with_node_unread(
         self, hass: HomeAssistant, entry: MockConfigEntry
     ) -> None:
-        """No report, nothing to rehearse against: the binding is left as it was.
+        """No report, nothing to rehearse against: abort on the first step.
 
         Applying the choice blind would present a device that looks rebound
-        and may build nothing. The flow ends saying why; the user tries again
-        once the node has reported.
+        and may build nothing, and walking through vendor and product first
+        would waste two steps. The flow ends at once saying why; the user
+        tries again once the node has reported.
         """
-        result = await self._answer(
-            hass, await self._at_products(hass, entry), {FIELD_PROFILE: SWITCH_KEY}
-        )
+        result = await hass.config_entries.options.async_init(entry.entry_id)
 
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == ABORT_NODE_UNREAD

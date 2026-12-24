@@ -7,6 +7,11 @@
 from typing import Any
 from unittest.mock import MagicMock
 
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
+import pytest
+
+from custom_components.esp_weaver.climate import ESPWeaverClimate
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
     ATTR_TEMPERATURE,
@@ -16,11 +21,6 @@ from homeassistant.components.climate import (
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-import pytest
-
-from custom_components.esp_weaver.climate import ESPWeaverClimate
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
 from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID
 
 DEVICE = "Air Conditioner"
@@ -381,34 +381,13 @@ class TestClimateWrites:
         )
 
 
-# The temperature properties Home Assistant 2026.11 renamed to native_*.
-TEMPERATURE_NAMES = ("temperature_unit", "current_temperature", "target_temperature")
-
-
-class TestClimateTemperatureNames:
-    """The temperatures, under the names old and new Home Assistant read."""
-
-    @pytest.mark.parametrize("name", TEMPERATURE_NAMES)
-    def test_each_temperature_is_provided_under_both_names(self, name: str) -> None:
-        """Home Assistant 2026.11 reads native_*, earlier releases the old name.
-
-        A class providing both is taken at its native name and not reported as
-        deprecated; one providing only the old name stops working in 2027.11.
-        """
-        native = f"native_{name}"
-        provider = next(
-            cls
-            for cls in ESPWeaverClimate.__mro__
-            if name in vars(cls) or native in vars(cls)
-        )
-
-        assert provider.__module__.startswith("custom_components.esp_weaver")
-        assert vars(provider)[name] is vars(provider)[native]
+class TestClimateTemperatures:
+    """The temperatures, as Home Assistant reads them."""
 
     def test_home_assistant_shows_what_the_device_reports(
         self, hass: HomeAssistant, coordinator: MagicMock
     ) -> None:
-        """Whichever names this Home Assistant reads, the state carries the values."""
+        """The state carries the values the device reported."""
         entity = _entity(
             coordinator, hass, report={POWER: True, CURRENT: 24.5, SETPOINT: 21.0}
         )
@@ -417,16 +396,13 @@ class TestClimateTemperatureNames:
         assert state["current_temperature"] == 24.5
         assert state["temperature"] == 21.0
 
-    @pytest.mark.parametrize("name", ["native_temperature_unit", "temperature_unit"])
-    def test_the_unit_is_the_profiles_under_both_names(
-        self, coordinator: MagicMock, name: str
-    ) -> None:
-        """Celsius unless the profile says otherwise, and the same either way."""
+    def test_the_unit_is_the_profiles(self, coordinator: MagicMock) -> None:
+        """Celsius unless the profile says otherwise."""
         celsius = _entity(coordinator)
         fahrenheit = _entity(coordinator, unit="°F")
 
-        assert getattr(celsius, name) == UnitOfTemperature.CELSIUS
-        assert getattr(fahrenheit, name) == UnitOfTemperature.FAHRENHEIT
+        assert celsius.native_temperature_unit == UnitOfTemperature.CELSIUS
+        assert fahrenheit.native_temperature_unit == UnitOfTemperature.FAHRENHEIT
 
     def test_a_fahrenheit_device_is_converted_for_a_celsius_home(
         self, hass: HomeAssistant, coordinator: MagicMock

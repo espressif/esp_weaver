@@ -15,16 +15,23 @@ from pathlib import Path
 import re
 from typing import Final
 from urllib.parse import unquote, urlparse
+import uuid
 
+from aioespweaver.profiles.schema import YAML_SUFFIXES, ProfileError, parse_profile_text
 from aiohttp import ClientTimeout
+
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from ..identity import DOMAIN
-from .download import MAX_PROFILE_SIZE, DownloadError, Failure, async_fetch_text
-from .index import GITHUB_RAW
-from .loader import CUSTOM_PROFILE_DIR, YAML_SUFFIXES, parse_profile_text
-from .schema import ProfileError
+from ..const import DOMAIN
+from .download import (
+    GITHUB_RAW,
+    MAX_PROFILE_SIZE,
+    DownloadError,
+    Failure,
+    async_fetch_text,
+)
+from .loader import CUSTOM_PROFILE_DIR
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -194,7 +201,7 @@ def _place(path: Path, content: str, overwrite: bool) -> None:
         # below, because the rename is what actually puts the content there.
         os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
 
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
         temporary.write_text(content, encoding="utf-8")
         temporary.replace(path)

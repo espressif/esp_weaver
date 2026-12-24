@@ -22,17 +22,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from custom_components.esp_weaver.identity import entity_unique_id
-from custom_components.esp_weaver.profiles import mirror, selection, store
-from custom_components.esp_weaver.profiles.loader import (
-    PROFILE_DIR,
+from aioespweaver.identity import entity_unique_id
+from aioespweaver.profiles.loader import (
     SERVICE_LAYER_FILE,
+    SERVICE_LAYER_PATH,
     load_service_layer,
-    scan_builtin,
 )
-from custom_components.esp_weaver.profiles.product import (
+from aioespweaver.profiles.product import (
     SOURCE_BUILTIN,
     SOURCE_CACHED,
     SOURCE_LOCAL,
@@ -40,11 +36,12 @@ from custom_components.esp_weaver.profiles.product import (
     SOURCE_REPO,
     product_id,
 )
-from custom_components.esp_weaver.profiles.schema import (
-    HASH_LENGTH,
-    content_hash,
-    profile_blocks,
-)
+from aioespweaver.profiles.schema import HASH_LENGTH, content_hash, profile_blocks
+from aioespweaver.profiles.selection import BINDING_HASH, BINDING_ID, BINDING_SOURCE
+import yaml
+
+from custom_components.esp_weaver.profiles import selection
+from custom_components.esp_weaver.profiles.loader import PROFILE_DIR, scan_builtin
 
 RECORD = Path(__file__).parent / "fixtures" / "shipped_profiles.json"
 
@@ -95,7 +92,8 @@ def test_the_record_covers_every_shipped_file() -> None:
     shipped = {
         str(path.relative_to(PROFILE_DIR)) for path in PROFILE_DIR.rglob("*.yaml")
     }
-    assert set(recorded) == shipped
+    assert SERVICE_LAYER_PATH.is_file()
+    assert set(recorded) == shipped | {SERVICE_LAYER_FILE}
     assert len(recorded) == 71
 
 
@@ -192,7 +190,7 @@ def test_the_stored_source_names() -> None:
 def test_the_stored_binding_keys() -> None:
     """Where an entry keeps its binding, and the names of its three fields."""
     assert selection.OPTION_PROFILE == "profile"
-    assert (selection.BINDING_ID, selection.BINDING_SOURCE, selection.BINDING_HASH) == (
+    assert (BINDING_ID, BINDING_SOURCE, BINDING_HASH) == (
         "id",
         "source",
         "hash",
@@ -200,6 +198,8 @@ def test_the_stored_binding_keys() -> None:
 
 
 def test_the_storage_files() -> None:
-    """The two files under ``.storage`` and their version."""
-    assert (store.STORAGE_KEY, store.STORAGE_VERSION) == ("esp_weaver.profiles", 1)
-    assert (mirror.STORAGE_KEY, mirror.STORAGE_VERSION) == ("esp_weaver.repository", 1)
+    """The file under ``.storage`` and its version."""
+    assert (selection.STORAGE_KEY, selection.STORAGE_VERSION) == (
+        "esp_weaver.profiles",
+        1,
+    )

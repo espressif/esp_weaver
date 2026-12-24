@@ -7,12 +7,12 @@
 from typing import Any
 from unittest.mock import MagicMock
 
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
+
+from custom_components.esp_weaver.valve import ESPWeaverValve
 from homeassistant.components.valve import ValveDeviceClass, ValveEntityFeature
 from homeassistant.core import HomeAssistant
-
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
-from custom_components.esp_weaver.valve import ESPWeaverValve
 from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID
 
 DEVICE = "Valve"

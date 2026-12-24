@@ -10,29 +10,30 @@ from dataclasses import replace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
-from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
-from homeassistant.core import Event, HomeAssistant
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_send
-import pytest
-from pytest_homeassistant_custom_component.common import async_capture_events
-
-from custom_components.esp_weaver.const import (
-    ALERT_KIND_LEVEL,
-    ALERT_KIND_THRESHOLD,
-    EVENT_ALERT,
-)
-from custom_components.esp_weaver.helpers.signals import signal_binding_discovered
-from custom_components.esp_weaver.identity import DOMAIN, entity_unique_id
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import (
+from aioespweaver.identity import entity_unique_id
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import (
     AlertLevelSpec,
     AlertSpec,
     AttributeSpec,
     AutoResetSpec,
 )
+import pytest
+from pytest_homeassistant.common import async_capture_events
+
+from custom_components.esp_weaver.const import (
+    ALERT_KIND_LEVEL,
+    ALERT_KIND_THRESHOLD,
+    DOMAIN,
+    EVENT_ALERT,
+)
+from custom_components.esp_weaver.helpers.signals import signal_binding_discovered
 from custom_components.esp_weaver.sensor import ESPWeaverSensor, async_setup_entry
+from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
+from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from tests.conftest import (
     TEST_DEVICE_NAME,
     TEST_NODE_ID,
@@ -421,6 +422,41 @@ class TestAutoReset:
         # which is a stronger statement than waiting a while and looking again.
         assert entity._auto_reset_task is None
         assert entity.native_value == 21.5
+
+    async def test_auto_reset_clears_an_active_alert(
+        self, hass: HomeAssistant, coordinator: MagicMock
+    ) -> None:
+        """Returning to the resting value clears an alert raised on the state."""
+        binding = _binding(
+            {"state": _param("state", GESTURE, data_type="string")},
+            name="IMU Gesture",
+            key="imu_gesture",
+            device_type="esp.device.imu-gesture",
+            auto_reset=AutoResetSpec(to="idle", after=0.01),
+            alert=AlertSpec(
+                attribute="state",
+                levels={
+                    "shake": AlertLevelSpec(
+                        title="{device}: Shake",
+                        message="Detected {state}",
+                    )
+                },
+            ),
+        )
+        events = _alerts(hass)
+        entity = await _live_sensor(hass, coordinator, binding)
+
+        _report(entity, **{GESTURE: "shake"})
+        pending = entity._auto_reset_task
+        assert pending is not None
+        await pending
+        await hass.async_block_till_done()
+
+        assert entity.native_value == "idle"
+        assert [(e["active"], e["level"]) for e in _data(events)] == [
+            (True, "shake"),
+            (False, "shake"),
+        ]
 
 
 def _alerts(hass: HomeAssistant) -> list[Event]:

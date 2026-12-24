@@ -22,13 +22,13 @@ cache:
 # espressif/idf (Python 3.12), so every job names the image it needs.
 
 .python-base:
-  image: python:3.13.2
+  image: python:3.14.2
   tags:
     - shell
   before_script:
     - |
-      python3 -c "import sys; exit(0 if sys.version_info >= (3, 13, 2) else 1)" || \
-        { echo "❌ Python 3.13.2+ required"; exit 1; }
+      python3 -c "import sys; exit(0 if sys.version_info >= (3, 14, 2) else 1)" || \
+        { echo "❌ Python 3.14.2+ required"; exit 1; }
     - python3 -m venv .venv
     - source .venv/bin/activate
     - pip install --upgrade pip wheel setuptools
@@ -103,13 +103,13 @@ ruff-lint:
   extends: .python-base
   stage: lint
   script:
-    - ruff check custom_components/esp_weaver tests
+    - ruff check custom_components/esp_weaver tests tools
 
 ruff-format:
   extends: .python-base
   stage: lint
   script:
-    - ruff format --check custom_components/esp_weaver tests
+    - ruff format --check custom_components/esp_weaver tests tools
 
 codespell:
   extends: .python-base
@@ -125,18 +125,15 @@ yamllint:
   script:
     - |
       yamllint .gitlab-ci.yml .github \
-        custom_components/esp_weaver/quality_scale.yaml \
-        custom_components/esp_weaver/device_profiles
+        custom_components/esp_weaver/quality_scale.yaml
   allow_failure: false
 
 profiles:
   extends: .python-base
   stage: lint
   script:
-    # No device type may declare the same entity key twice. The shipped
-    # Espressif profiles and the profile code copies are not compared with
-    # esp-weaver-profiles in CI - the repositories merge independently;
-    # maintainers run the two check tools by hand against a local checkout.
+    # No device type may declare the same entity key twice, in the built-in
+    # profiles of the esp-weaver-profiles release requirements_test.txt pins.
     - python tools/check_profile_keys.py
   allow_failure: false
 
@@ -144,7 +141,7 @@ mypy:
   extends: .python-base
   stage: lint
   script:
-    # Mypy uses pyproject.toml; custom_components/esp_weaver/iot/local_ctrl is excluded.
+    # Mypy uses pyproject.toml.
     - mypy custom_components/esp_weaver tests --config-file=pyproject.toml
   allow_failure: false
 
@@ -183,8 +180,7 @@ pytest:
         path: coverage.xml
     expire_in: 30 days
 
-# hacs.json declares 2025.12.5; pins pytest-homeassistant-custom-component 0.13.301
-# (2025.12.4), the last plugin on the 2025.12 line—2025.12.5 had no matching plugin.
+# hacs.json declares 2026.11.0; pytest-homeassistant 2026.11.0 pins that release.
 pytest-minimum:
   extends: .python-base
   stage: test
@@ -193,7 +189,7 @@ pytest-minimum:
     - source .venv/bin/activate
     - pip install --upgrade pip wheel setuptools
     - |
-      sed -E 's/^pytest-homeassistant-custom-component==.*/pytest-homeassistant-custom-component==0.13.301/' \
+      sed -E 's/^pytest-homeassistant==.*/pytest-homeassistant==2026.11.0/' \
         requirements_test.txt > requirements_test_minimum.txt
     - pip install -r requirements_test_minimum.txt
     - python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
@@ -210,7 +206,7 @@ pytest-config-flow:
       if [ "$COLLECTED" -gt 0 ]; then
         pytest tests/ -k config_flow \
           --cov=custom_components.esp_weaver.config_flow \
-          --cov=custom_components.esp_weaver.flows \
+          --cov=custom_components/esp_weaver/flows \
           --cov-report=term-missing \
           --cov-fail-under=100 \
           -v
@@ -257,7 +253,7 @@ push_to_github:
       when: on_success
     # All other cases - do not push
     - when: never
-  image: python:3.13.2
+  image: python:3.14.2
   tags:
     - shell
   variables:

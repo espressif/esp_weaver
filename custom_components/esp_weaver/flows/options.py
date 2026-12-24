@@ -4,15 +4,17 @@
 
 """The options flow: change which product a device resolves against."""
 
-from typing import Any
+from typing import Any, override
+
+from aioespweaver.specs.protocols import protocol_for_key
 
 from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
 
 from ..const import CONF_IDENTITY_ADVERTISED, CONF_NODE_ID, CONF_PROTOCOL
 from ..data import domain_data
-from ..iot.specs.protocols import protocol_for_key
-from ..profiles import ProfileBinding, async_keep, options_with_binding
+from ..profiles import async_keep, binding_of, options_with_binding
 from .const import (
+    ABORT_NODE_UNREAD,
     FIELD_ACTION,
     FIELD_PROFILE,
     FIELD_VENDOR,
@@ -30,20 +32,15 @@ class ESPWeaverOptionsFlow(ProfileChoiceMixin, OptionsFlow):
     reported since it was added, and picking a product rebinds the entry.
     """
 
-    def __init__(self) -> None:
-        """Start with nothing chosen."""
-        super().__init__()
-        self._init_profile_choice()
-
     def _load_reported(self) -> None:
         """Take the node's config and values from what it has reported so far."""
         node_id = self.config_entry.data[CONF_NODE_ID]
         self._node_id = node_id
-        # A cloud entry has no record of this and is judged in full.
+        # An entry with no record of this is judged in full.
         self._identity_advertised = self.config_entry.data.get(
             CONF_IDENTITY_ADVERTISED, True
         )
-        # An entry that stores no protocol is classic, cloud entries included.
+        # An entry that stores no protocol is classic.
         self._sdk = protocol_for_key(self.config_entry.data.get(CONF_PROTOCOL)).key
         api = domain_data(self.hass).api
         if api is None:
@@ -59,6 +56,8 @@ class ESPWeaverOptionsFlow(ProfileChoiceMixin, OptionsFlow):
         """Offer the vendors, naming the current product."""
         if not self._node_id:
             self._load_reported()
+        if not self._node_config:
+            return self.async_abort(reason=ABORT_NODE_UNREAD)
 
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -94,13 +93,15 @@ class ESPWeaverOptionsFlow(ProfileChoiceMixin, OptionsFlow):
 
     def _current_id(self) -> str | None:
         """Return the id of the product the entry is bound to, if any."""
-        current = ProfileBinding.from_entry(self.config_entry)
+        current = binding_of(self.config_entry)
         return current.id if current else None
 
+    @override
     async def _async_back_to_vendors(self) -> ConfigFlowResult:
         """Return to the vendor step."""
         return await self.async_step_init()
 
+    @override
     async def _async_confirm(self) -> ConfigFlowResult:
         """Bind the entry to the chosen product, which reloads it."""
         # Chosen on the product step, which every way here goes through.
