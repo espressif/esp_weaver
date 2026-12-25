@@ -7,18 +7,18 @@
 from typing import Any
 from unittest.mock import MagicMock
 
-from homeassistant.components.water_heater import WaterHeaterEntityFeature
-from homeassistant.const import STATE_OFF, UnitOfTemperature
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
 import pytest
 
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
 from custom_components.esp_weaver.water_heater import (
     FALLBACK_OPERATION,
     ESPWeaverWaterHeater,
 )
+from homeassistant.components.water_heater import WaterHeaterEntityFeature
+from homeassistant.const import STATE_OFF, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID
 
 DEVICE = "Water Heater"
@@ -240,6 +240,30 @@ class TestWaterHeaterWrites:
         with pytest.raises(HomeAssistantError):
             await entity.async_turn_off()
 
+    async def test_picking_off_writes_operation_mode_when_heater_has_no_power(
+        self, hass: HomeAssistant, coordinator: MagicMock
+    ) -> None:
+        """A mode-only heater listing off in its operations turns off via mode."""
+        attributes = _attributes(power=False)
+        attributes["operation_mode"] = _param(
+            "operation_mode",
+            AttributeSpec(
+                name="operation_mode",
+                param=MODE,
+                data_type="string",
+                properties=("read", "write"),
+                options=(STATE_OFF, *OPERATIONS),
+            ),
+        )
+        entity = _entity(coordinator, hass, attributes=attributes, report={MODE: "eco"})
+
+        await entity.async_set_operation_mode(STATE_OFF)
+
+        coordinator.api.set_params.assert_awaited_once_with(
+            TEST_NODE_ID, {DEVICE: {MODE: STATE_OFF}}
+        )
+        assert entity.current_operation == STATE_OFF
+
     async def test_set_temperature_writes_the_setpoint(
         self, hass: HomeAssistant, coordinator: MagicMock
     ) -> None:
@@ -263,30 +287,13 @@ class TestWaterHeaterWrites:
         coordinator.api.set_params.assert_not_awaited()
 
 
-# The temperature properties Home Assistant 2026.11 renamed to native_*.
-TEMPERATURE_NAMES = ("temperature_unit", "current_temperature", "target_temperature")
-
-
-class TestWaterHeaterTemperatureNames:
-    """The temperatures, under the names old and new Home Assistant read."""
-
-    @pytest.mark.parametrize("name", TEMPERATURE_NAMES)
-    def test_each_temperature_is_provided_under_both_names(self, name: str) -> None:
-        """Home Assistant 2026.11 reads native_*, earlier releases the old name."""
-        native = f"native_{name}"
-        provider = next(
-            cls
-            for cls in ESPWeaverWaterHeater.__mro__
-            if name in vars(cls) or native in vars(cls)
-        )
-
-        assert provider.__module__.startswith("custom_components.esp_weaver")
-        assert vars(provider)[name] is vars(provider)[native]
+class TestWaterHeaterTemperatures:
+    """The temperatures, as Home Assistant reads them."""
 
     def test_home_assistant_shows_what_the_device_reports(
         self, hass: HomeAssistant, coordinator: MagicMock
     ) -> None:
-        """Whichever names this Home Assistant reads, the state carries the values."""
+        """The state carries the values the device reported."""
         entity = _entity(
             coordinator, hass, report={POWER: True, SETPOINT: 60.0, CURRENT: 48.5}
         )
@@ -295,9 +302,8 @@ class TestWaterHeaterTemperatureNames:
         assert state["current_temperature"] == 48.5
         assert state["temperature"] == 60.0
 
-    @pytest.mark.parametrize("name", ["native_temperature_unit", "temperature_unit"])
-    def test_the_unit_is_the_same_under_both_names(
-        self, coordinator: MagicMock, name: str
+    def test_the_unit_is_celsius_unless_the_profile_says_otherwise(
+        self, coordinator: MagicMock
     ) -> None:
-        """Celsius unless the profile says otherwise."""
-        assert getattr(_entity(coordinator), name) == UnitOfTemperature.CELSIUS
+        """The switch profile names no unit."""
+        assert _entity(coordinator).native_temperature_unit == UnitOfTemperature.CELSIUS

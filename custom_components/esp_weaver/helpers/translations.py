@@ -14,7 +14,7 @@ from typing import Final
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.translation import async_get_translations
 
-from ..identity import DOMAIN
+from ..const import DOMAIN
 from .templating import render_template
 
 COMMON_CATEGORY: Final = "common"

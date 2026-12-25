@@ -1,20 +1,13 @@
 {
   "common": {
-    "problem_conflict": "{param} 的 {field} 不一致（产品：{declared}；设备：{reported}）",
-    "problem_not_reported": "设备未提供以下信息：{params}",
     "profile_imported": "已导入 {filename}，可在产品列表中选择。",
-    "device_online": "在线",
-    "device_offline": "离线",
     "devices_matched": "已找到 {count} 台与 **{product}** 匹配的设备。",
-    "other_devices": "已找到 {silent} 台 Other device（未提供型号信息）。",
-    "repository_offline": "若列表中未显示您要找的厂商，请确认 Home Assistant 网络连接正常后重试。",
-    "repository_following": "当前从 pull request {source} 读取产品配置文件（提交 {commit}），而不是已发布的仓库。如需恢复，请在添加设备的第一步清空 pull request 字段。",
-    "repository_following_unread": "已设置从 pull request {source} 读取产品配置文件，但尚未读取成功。如需恢复，请在添加设备的第一步清空 pull request 字段。",
+    "other_device": "其他设备",
+    "other_devices": "已找到 {silent} 台其他设备（未提供型号信息）。",
     "source_builtin": "内置",
     "source_local": "自定义文件",
     "source_cached": "已保存",
     "source_repo": "在线",
-    "source_repo_following": "pull request {source}",
     "mismatch_model": "设备型号缺失，或与所选产品不一致。",
     "mismatch_sdk": "所选产品没有适用于此设备固件的配置文件。",
     "threshold_high_title": "{device}：{sensor} 过高",
@@ -28,6 +21,12 @@
     },
     "profile_missing": {
       "message": "{device} 保存的产品信息已不可用。请删除该设备，然后重新添加并选择正确的产品。"
+    },
+    "node_unreachable": {
+      "message": "{device} 在 {host}:{port} 没有响应。请确认设备已通电，并与 Home Assistant 处于同一网络。"
+    },
+    "node_unread": {
+      "message": "{device} 在 {host}:{port} 有响应，但未提供完成设置所需的信息。"
     },
     "min_threshold_too_high": {
       "message": "最小阈值 ({value}) 必须小于最大阈值 ({max_value})。"
@@ -115,71 +114,10 @@
         "description": "如需更新自定义产品，可在此上传产品配置文件。",
         "data": {
           "profile_file": "产品配置文件",
-          "overwrite": "替换现有同名文件",
-          "repository_source": "从 pull request 读取仓库"
+          "overwrite": "替换现有同名文件"
         },
         "data_description": {
-          "overwrite": "仅在需要替换同名的自定义产品配置文件时启用。",
-          "repository_source": "留空即使用已发布的仓库。输入 pull request 编号或 URL，可使用其最新提交生成的产品列表；该选择会一直生效，直到清空此字段。"
-        }
-      },
-      "connection_mode": {
-        "title": "选择连接方式",
-        "description": "请选择 ESP-Weaver 连接设备的方式。\n\n• **本地控制**：查找与 Home Assistant 连接到同一网络的设备\n• **云端控制**：通过 ESP RainMaker 连接",
-        "data": {
-          "connection_mode": "连接方式"
-        }
-      },
-      "rainmaker_login": {
-        "title": "登录 ESP RainMaker",
-        "description": "请登录 ESP RainMaker 账户，以查看并添加账户中的设备。",
-        "data": {
-          "rainmaker_region": "区域",
-          "email": "邮箱",
-          "password": "密码"
-        },
-        "data_description": {
-          "rainmaker_region": "设备注册所在的 ESP RainMaker 区域。"
-        }
-      },
-      "cloud_action_select": {
-        "title": "选择操作",
-        "description": "请选择添加账户中已有的设备，或通过蓝牙设置新设备。",
-        "data": {
-          "action": "操作"
-        }
-      },
-      "ble_scan": {
-        "title": "输入配网服务名称",
-        "description": "请给设备上电，然后输入串口日志中显示的配网服务名称，例如 `PROV_724d86`。",
-        "data": {
-          "device_name": "配网服务名称"
-        }
-      },
-      "wifi_config": {
-        "title": "配置 Wi-Fi",
-        "description": "请输入 **{device_name}** 要使用的 Wi-Fi 信息。",
-        "data": {
-          "wifi_ssid": "Wi-Fi SSID",
-          "wifi_password": "Wi-Fi 密码",
-          "device_pop": "PoP（设备所有权凭证，可选）"
-        },
-        "data_description": {
-          "device_pop": "设备随附的 PoP（如需要）。"
-        }
-      },
-      "provisioning_failed": {
-        "title": "设备设置未完成",
-        "description": "无法添加设备：{error}\n\n您可以重试，或返回检查 Wi-Fi 设置。",
-        "data": {
-          "action": "操作"
-        }
-      },
-      "cloud_device_select": {
-        "title": "选择云端设备",
-        "description": "您的 ESP RainMaker 账户中有 {device_count} 台设备可用，请选择要添加的设备。",
-        "data": {
-          "selected_device": "设备"
+          "overwrite": "仅在需要替换同名的自定义产品配置文件时启用。"
         }
       },
       "pop_input": {
@@ -200,7 +138,7 @@
       },
       "profile_vendor": {
         "title": "选择厂商",
-        "description": "{result}{repository}",
+        "description": "{result}",
         "data": {
           "vendor": "厂商",
           "action": "操作"
@@ -219,19 +157,11 @@
         "description": "所选产品：**{product}**\n\n设备型号：**{reported_model}**\n\n{reason}\n\n设备尚未添加。选择**提交**可在保持设备连接的情况下重新选择产品；关闭对话框则取消添加。"
       }
     },
-    "progress": {
-      "provisioning": "正在设置 **{device_name}**……正通过蓝牙发送 Wi-Fi 凭据，可能需要几分钟。"
-    },
     "error": {
       "pop_required": "请输入设备 PoP。",
       "invalid_pop": "PoP 无效，请检查后重试。",
       "cannot_connect": "无法连接到设备。请确认设备已开机，并与 Home Assistant 连接到同一网络。",
       "invalid_device_selection": "请从列表中选择一个设备。",
-      "rainmaker_not_logged_in": "请先登录 ESP RainMaker。",
-      "rainmaker_login_failed": "无法登录 ESP RainMaker，请检查账户凭据。",
-      "provisioning_failed": "无法设置设备。请确认设备处于配网模式后重试。",
-      "wifi_ssid_required": "请输入 Wi-Fi SSID。",
-      "wifi_password_required": "请输入 Wi-Fi 密码。不支持开放网络。",
       "profile_import_failed": "产品配置文件导入失败，因此未保存：{error}",
       "import_bad_filename": "`{filename}` 不是有效的产品配置文件名。文件名必须以 .yaml 或 .yml 结尾，且不能包含目录路径。",
       "import_exists": "`{filename}` 已存在。如需替换，请启用「替换现有同名文件」。",
@@ -242,12 +172,7 @@
       "upload_too_large": "`{filename}` 的大小超过产品配置文件的 {limit} KB 限制。请确认选择了正确的文件。",
       "upload_unreadable": "无法读取所选文件：{error}",
       "profile_unknown": "请从列表中选择产品。输入的内容仅用于筛选列表。",
-      "profile_fetch_failed": "无法加载所选产品。请检查网络连接，或选择其他产品。",
-      "vendor_unknown": "请从列表中选择厂商。输入的内容仅用于筛选列表。",
-      "provisioning_not_in_cloud": "设备已连接 Wi-Fi，但尚未出现在您的 ESP RainMaker 账户中。请稍候片刻再重试。",
-      "provisioning_ambiguous": "设置期间有多台设备加入了您的账户（{error}），因此无法确定哪一台是新设备。当前没有添加任何设备，请改从云端设备列表中选择。",
-      "repository_source_invalid": "请输入 pull request 编号（如 `123`），或其 GitHub 页面 URL。",
-      "repository_source_unreachable": "无法从 GitHub 读取 `{source}`：{error}"
+      "vendor_unknown": "请从列表中选择厂商。输入的内容仅用于筛选列表。"
     },
     "abort": {
       "already_configured": "此设备已配置。",
@@ -261,29 +186,6 @@
     }
   },
   "selector": {
-    "connection_mode": {
-      "options": {
-        "local": "本地控制",
-        "cloud": "云端控制（ESP RainMaker）"
-      }
-    },
-    "cloud_action": {
-      "options": {
-        "existing": "添加已有设备",
-        "provision": "通过蓝牙为新设备配网"
-      }
-    },
-    "provisioning_action": {
-      "options": {
-        "retry": "重试",
-        "back": "返回 Wi-Fi 设置"
-      }
-    },
-    "rainmaker_region": {
-      "options": {
-        "global": "全球（api.rainmaker.espressif.com）"
-      }
-    },
     "nav_action": {
       "options": {
         "next": "下一步",
@@ -295,7 +197,7 @@
     "step": {
       "init": {
         "title": "更换产品",
-        "description": "当前产品：**{current}**\n\n选择新产品的厂商。更换产品会重新创建设备实体；可以继续使用的实体会保留历史记录。{repository}",
+        "description": "当前产品：**{current}**\n\n选择新产品的厂商。更换产品会重新创建设备实体；可以继续使用的实体会保留历史记录。",
         "data": {
           "vendor": "厂商"
         }
@@ -315,7 +217,6 @@
     },
     "error": {
       "profile_unknown": "请从列表中选择产品。输入的内容仅用于筛选列表。",
-      "profile_fetch_failed": "无法加载所选产品。请检查网络连接，或选择其他产品。",
       "vendor_unknown": "请从列表中选择厂商。输入的内容仅用于筛选列表。"
     },
     "abort": {
@@ -502,7 +403,12 @@
         }
       },
       "lightbulb": {
-        "name": "灯泡"
+        "name": "灯泡",
+        "state_attributes": {
+          "intensity": {
+            "name": "强度"
+          }
+        }
       }
     },
     "number": {
@@ -708,10 +614,6 @@
       "title": "产品配置文件 {filename} 无效",
       "description": "ESP-Weaver 无法从 `{directory}` 加载产品配置文件 `{filename}`，因此不会在产品列表中显示。已经使用其保存副本的设备不受影响。\n\n校验错误：\n\n```\n{detail}\n```\n\n修正产品配置文件后，执行 `esp_weaver.reload` 动作或重新加载集成。"
     },
-    "profile_misplaced": {
-      "title": "升级时会删除产品配置文件 {filename}",
-      "description": "产品配置文件 `{filename}` 存放在 `{directory}` 中，ESP-Weaver 升级时会替换该目录。\n\n请将产品配置文件移至 Home Assistant 配置目录中的 `{custom_dir}`，然后执行 `esp_weaver.reload` 动作。升级时会保留该目录中的产品配置文件。"
-    },
     "profile_update": {
       "title": "{product_label} 有可用的产品更新",
       "fix_flow": {
@@ -722,8 +624,7 @@
           }
         },
         "abort": {
-          "profile_update_gone": "该更新已变化或不再可用。如果仍需更新，ESP-Weaver 会再次通知您。",
-          "profile_update_fetch_failed": "无法下载产品更新。请检查 Home Assistant 的网络连接，稍后重试。"
+          "profile_update_gone": "该更新已变化或不再可用。如果仍需更新，ESP-Weaver 会再次通知您。"
         }
       }
     }
@@ -731,7 +632,7 @@
   "services": {
     "reload": {
       "name": "重新加载或导入产品配置文件",
-      "description": "重新加载本地产品配置文件目录、在线产品配置文件列表和所有 ESP-Weaver 设备。如需先导入产品配置文件，请提供其网址；校验失败的产品配置文件不会保存。",
+      "description": "重新加载本地产品配置文件目录和所有 ESP-Weaver 设备。如需先导入产品配置文件，请提供其网址；校验失败的产品配置文件不会保存。",
       "fields": {
         "url": {
           "name": "网址",

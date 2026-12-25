@@ -8,21 +8,20 @@ import asyncio
 import logging
 from typing import Any
 
-from cryptography.exceptions import InvalidTag
-from google.protobuf.message import DecodeError
+from aioespweaver.client.node_reader import read_node
+from aioespweaver.client.security_validator import ESPSecurityManager
+from aioespweaver.discovered_device import DiscoveredDevice
+from aioespweaver.discovery import async_discover_devices
+from aioespweaver.exceptions import DeviceConnectionError
+from aioespweaver.specs.protocols import PROTOCOL_NEO
+import probatio
+
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.helpers import selector
-import voluptuous as vol
 
 from ..const import CONF_CUSTOM_POP
-from ..helpers.ha_types import ESPConfigEntryData
+from ..data import ESPConfigEntryData
 from ..helpers.host import HomeAssistantHost
-from ..iot.client.node_reader import read_node
-from ..iot.client.security_validator import ESPSecurityManager
-from ..iot.discovered_device import DiscoveredDevice
-from ..iot.discovery import async_discover_devices
-from ..iot.specs.keys import CONNECTION_MODE_LOCAL
-from ..iot.specs.protocols import PROTOCOL_NEO
 from ..profiles import ProductCandidate, ProductLine, misfit
 from .binding import BindingSteps
 from .const import (
@@ -37,10 +36,10 @@ from .const import (
     FIELD_ACTION,
     FIELD_SELECTED_DEVICE,
     MESSAGE_DEVICES_MATCHED,
+    MESSAGE_OTHER_DEVICE,
     MESSAGE_OTHER_DEVICES,
     NAV_ACTION_BACK,
     NOTHING,
-    OTHER_DEVICE_LABEL,
     PLACEHOLDER_DEVICE_NAME,
     PLACEHOLDER_FOUND,
     PLACEHOLDER_MATCHED,
@@ -78,16 +77,7 @@ def _fits(line: ProductLine, device: DiscoveredDevice) -> bool:
 
 def _advertised_as(product: ProductCandidate, device: DiscoveredDevice) -> bool:
     """Say whether the model in the device's mDNS record is the product's."""
-    return device.model is not None and misfit(product, device.model) is None
-
-
-def _advertised_nothing(device: DiscoveredDevice) -> bool:
-    """Say whether the device's record carries no model.
-
-    Older RainMaker firmware, and RainMaker Neo until it advertises one. Such
-    a device is listed as Other device and settled once connected.
-    """
-    return device.model is None
+    return device.identity_advertised and misfit(product, device.model) is None
 
 
 class LocalDiscoverySteps(BindingSteps):
@@ -133,7 +123,7 @@ class LocalDiscoverySteps(BindingSteps):
         ]
         self._available_devices = [
             device for device in served if _fits(line, device)
-        ] + [device for device in served if _advertised_nothing(device)]
+        ] + [device for device in served if not device.identity_advertised]
         if not self._available_devices:
             return self.async_abort(
                 reason=ABORT_NO_FITTING_DEVICES,
@@ -163,7 +153,7 @@ class LocalDiscoverySteps(BindingSteps):
                 ),
                 timeout=SECURITY_DETECT_TIMEOUT,
             )
-        except (TimeoutError, OSError):
+        except TimeoutError, DeviceConnectionError:
             _LOGGER.debug(
                 "Security detection failed for device %s (%s)",
                 device.node_id,
@@ -220,7 +210,9 @@ class LocalDiscoverySteps(BindingSteps):
             if device.security_version is None:
                 return self.async_abort(
                     reason=ABORT_SECURITY_UNKNOWN,
-                    description_placeholders=self._device_placeholders(device),
+                    description_placeholders=await self._async_device_placeholders(
+                        device
+                    ),
                 )
 
             # sec0 needs no PoP, nor does sec1 firmware built without one
@@ -241,7 +233,7 @@ class LocalDiscoverySteps(BindingSteps):
         """Show the list of devices found, and the way back to the products."""
         # The product as the list named it, whichever edition a device gets.
         chosen = self._line.head if self._line else None
-        silent = sum(1 for d in self._available_devices if _advertised_nothing(d))
+        silent = sum(1 for d in self._available_devices if not d.identity_advertised)
         matched = await self._async_message(
             MESSAGE_DEVICES_MATCHED,
             count=str(len(self._available_devices) - silent),
@@ -256,9 +248,10 @@ class LocalDiscoverySteps(BindingSteps):
             if silent
             else ""
         )
+        other_label = await self._async_message(MESSAGE_OTHER_DEVICE)
         return self.async_show_form(
             step_id=STEP_DEVICE_SETUP,
-            data_schema=self._get_device_selection_schema(),
+            data_schema=self._get_device_selection_schema(other_label),
             errors=errors,
             description_placeholders={
                 PLACEHOLDER_MATCHED: matched,
@@ -266,17 +259,17 @@ class LocalDiscoverySteps(BindingSteps):
             },
         )
 
-    def _get_device_selection_schema(self) -> vol.Schema:
+    def _get_device_selection_schema(self, other_label: str) -> probatio.Schema:
         """Return the dropdown of everything discovery turned up."""
         options = [
             selector.SelectOptionDict(
-                label=self._device_label(device), value=device.node_id
+                label=self._device_label(device, other_label), value=device.node_id
             )
             for device in self._available_devices
         ]
-        return vol.Schema(
+        return probatio.Schema(
             {
-                vol.Optional(FIELD_SELECTED_DEVICE): selector.SelectSelector(
+                probatio.Optional(FIELD_SELECTED_DEVICE): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=options, mode=selector.SelectSelectorMode.DROPDOWN
                     )
@@ -285,30 +278,39 @@ class LocalDiscoverySteps(BindingSteps):
             }
         )
 
-    def _device_label(self, device: DiscoveredDevice) -> str:
+    def _device_label(self, device: DiscoveredDevice, other_label: str) -> str:
         """Return how the list names a device: ``Light-A10-1``.
 
-        The product's label, the model the device advertised, and a number.
-        Neither address nor node id: a user holding the bulb knows neither,
-        and the number tells the devices apart. A device that advertised
-        nothing is ``Other device-1``: what it is is not known until it is
-        read, and the node id would say nothing to the user either. Each kind
-        is numbered on its own, in the order the list shows.
+        The product's localized label, the model the device advertised, and a
+        number. Neither address nor node id: a user holding the bulb knows
+        neither, and the number tells the devices apart. A device that
+        advertised nothing is ``Other device-1`` (localized): what it is is not
+        known until it is read, and the node id would say nothing to the user
+        either. Each kind is numbered on its own, in the order the list shows.
 
         Nor the SDK: the flow remembers it (``device.protocol``) to bind the
         device picked to the edition for it.
         """
-        silent = _advertised_nothing(device)
-        kin = [d for d in self._available_devices if _advertised_nothing(d) is silent]
+        silent = not device.identity_advertised
+        kin = [
+            d for d in self._available_devices if d.identity_advertised is not silent
+        ]
         position = kin.index(device) + 1
         if silent:
-            return f"{OTHER_DEVICE_LABEL}-{position}"
+            return f"{other_label}-{position}"
         # Named as the product list named it, whichever edition this is.
         chosen = self._line.head if self._line else self._chosen
         name = (
-            "-".join(part for part in (chosen.label, device.model) if part)
+            "-".join(
+                part
+                for part in (
+                    chosen.localized_label(self.hass.config.language),
+                    device.model,
+                )
+                if part
+            )
             if chosen
-            else OTHER_DEVICE_LABEL
+            else other_label
         )
         return f"{name}-{position}"
 
@@ -342,25 +344,33 @@ class LocalDiscoverySteps(BindingSteps):
             step_id=STEP_POP_INPUT,
             data_schema=POP_INPUT_SCHEMA,
             errors=errors,
-            description_placeholders=self._device_placeholders(device),
+            description_placeholders=await self._async_device_placeholders(device),
         )
 
-    def _device_placeholders(self, device: DiscoveredDevice) -> dict[str, str]:
+    async def _async_device_placeholders(
+        self, device: DiscoveredDevice
+    ) -> dict[str, str]:
         """Return the name a step's text calls the device by: its line in the list.
 
         ``Light-A10-2``, the one thing about the device the user has seen; the
         node id and address mean nothing to someone holding the bulb.
         """
-        return {PLACEHOLDER_DEVICE_NAME: markdown_literal(self._device_label(device))}
+        other_label = await self._async_message(MESSAGE_OTHER_DEVICE)
+        return {
+            PLACEHOLDER_DEVICE_NAME: markdown_literal(
+                self._device_label(device, other_label)
+            )
+        }
 
     async def _test_pop(self, device: DiscoveredDevice, pop_value: str) -> str | None:
         """Try the code against the device; return the error to show, if any."""
-        # Anything the handshake can fail with is "could not connect" here.
+        # A handshake that broke off is "could not connect"; only one the
+        # device completed and refused is a wrong code.
         try:
             pop_valid = await self._security_manager.test_pop_connection(
                 device.ip, pop_value, device.port, device.protocol
             )
-        except (OSError, RuntimeError, ValueError, DecodeError, InvalidTag) as err:
+        except DeviceConnectionError as err:
             _LOGGER.error(
                 "Connection failed during PoP validation for %s: %s", device.ip, err
             )
@@ -383,7 +393,7 @@ class LocalDiscoverySteps(BindingSteps):
         # TypedDict can only be indexed by a literal key.
         # A device that advertised nothing has its model held against no
         # product, now or on a rebind: its firmware reports its project name.
-        self._identity_advertised = not _advertised_nothing(device)
+        self._identity_advertised = device.identity_advertised
         # The device picked says which SDK it is built on, and with that
         # which edition of the product it is held against and bound to.
         self._sdk = device.protocol.key
@@ -393,7 +403,6 @@ class LocalDiscoverySteps(BindingSteps):
             "port": device.port,
             "node_id": node_id,
             "security_version": device.security_version,
-            "connection_mode": CONNECTION_MODE_LOCAL,
             "identity_advertised": self._identity_advertised,
         }
 

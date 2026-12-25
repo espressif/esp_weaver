@@ -7,16 +7,16 @@
 from typing import Any
 from unittest.mock import MagicMock
 
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
+
+from custom_components.esp_weaver.cover import ESPWeaverCover
 from homeassistant.components.cover import (
     ATTR_POSITION,
     CoverDeviceClass,
     CoverEntityFeature,
 )
 from homeassistant.core import HomeAssistant
-
-from custom_components.esp_weaver.cover import ESPWeaverCover
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
 from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID
 
 DEVICE = "Blinds"

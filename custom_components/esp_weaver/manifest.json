@@ -1,10 +1,16 @@
 {
   "domain": "esp_weaver",
   "name": "ESP-Weaver",
+  "categories": [
+    "diy_makers.boards_hardware"
+  ],
   "codeowners": [
     "@espressif"
   ],
   "config_flow": true,
+  "connectivity": [
+    "network"
+  ],
   "dependencies": [
     "file_upload",
     "zeroconf"
@@ -13,8 +19,12 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/espressif/esp_weaver/issues",
-  "requirements": [
-    "protobuf>=6.31.0"
+  "loggers": [
+    "aioespweaver"
   ],
-  "version": "0.0.3"
+  "requirements": [
+    "aioespweaver==0.0.1",
+    "esp-weaver-profiles==0.0.1"
+  ],
+  "version": "0.0.4"
 }

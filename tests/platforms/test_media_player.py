@@ -5,21 +5,22 @@
 """Tests for the profile-driven media player platform."""
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
+from aioespweaver.managers.property_manager import WriteOutcome
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
+import pytest
+
+from custom_components.esp_weaver.media_player import ESPWeaverMediaPlayer
 from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
     MediaPlayerEntityFeature,
     MediaPlayerState,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
-import pytest
-
-from custom_components.esp_weaver.media_player import ESPWeaverMediaPlayer
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
-from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID, record_state_writes
 
 DEVICE = "TV"
 POWER = "Power"
@@ -293,10 +294,10 @@ class TestMediaPlayerWrites:
             TEST_NODE_ID, {DEVICE: {MEDIA_CONTROL: "Play"}}
         )
 
-    async def test_play_and_pause_take_effect_before_the_device_answers(
+    async def test_play_and_pause_take_effect_once_confirmed(
         self, hass: HomeAssistant, coordinator: MagicMock
     ) -> None:
-        """The transport buttons must flip on the press, not at the next poll."""
+        """The transport buttons flip once the write succeeds, not at the next poll."""
         entity = _entity(coordinator, hass, report={POWER: True, MEDIA_STATE: "Idle"})
 
         seen = []
@@ -313,6 +314,20 @@ class TestMediaPlayerWrites:
             MediaPlayerState.PAUSED,
             MediaPlayerState.IDLE,
         ]
+
+    async def test_failed_transport_command_keeps_current_state(
+        self, hass: HomeAssistant, coordinator: MagicMock
+    ) -> None:
+        """An unconfirmed play command must not report the player as playing."""
+        entity = _entity(coordinator, hass, report={POWER: True, MEDIA_STATE: "Idle"})
+        writes = record_state_writes(entity)
+        coordinator.api.set_params = AsyncMock(return_value=WriteOutcome.UNREACHABLE)
+
+        with pytest.raises(HomeAssistantError):
+            await entity.async_media_play()
+
+        assert entity.state == MediaPlayerState.IDLE
+        writes.assert_not_called()
 
     async def test_the_device_still_has_the_last_word(
         self, hass: HomeAssistant, coordinator: MagicMock

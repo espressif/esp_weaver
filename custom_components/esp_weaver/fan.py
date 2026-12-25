@@ -4,13 +4,13 @@
 
 """ESP-Weaver fan entity, driven entirely by device profiles."""
 
-from typing import Any, Final
+import math
+from typing import Any, Final, override
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.const import Platform
 
-from .entity import ATTR_STATE, ESPWeaverPoweredEntity
-from .helpers.discovery import binding_platform_setup
+from .entity import ATTR_STATE, ESPWeaverPoweredEntity, binding_platform_setup
 from .profiles import INTEGER_DATA_TYPES, EntityBinding, ParamBinding
 
 # Writes are HTTP requests the ESP32 takes best one at a time.
@@ -28,6 +28,7 @@ class ESPWeaverFan(ESPWeaverPoweredEntity, FanEntity):
     Speed and direction are optional; without them it is a plain on/off fan.
     """
 
+    @override
     def _configure(self) -> None:
         """Set up the fan."""
         binding = self._binding
@@ -72,17 +73,29 @@ class ESPWeaverFan(ESPWeaverPoweredEntity, FanEntity):
         low, high = int(span[0]), int(span[1])
         return (speed, low, high) if 0 < low <= high else None
 
-    def _read(self, attribute: str, reported: dict[str, Any]) -> Any:
-        """Return an attribute's value from a report, the speed counted from zero."""
-        speeds = self._speeds_above_zero() if attribute == ATTR_PERCENTAGE else None
+    @override
+    def _apply_report(self, reported: dict[str, Any]) -> bool:
+        """Adopt a report, the speed counted from zero."""
+        speeds = self._speeds_above_zero()
         if speeds is None:
-            return super()._read(attribute, reported)
+            return super()._apply_report(reported)
+        others = [name for name in self._binding.attributes if name != ATTR_PERCENTAGE]
+        changed = self._binding.adopt(others, reported, self._values)
         speed, _, high = speeds
         raw = reported.get(speed.param)
-        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-            return None
-        return min(max(round(raw * 100 / high), 0), 100)
+        if (
+            isinstance(raw, bool)
+            or not isinstance(raw, (int, float))
+            or not math.isfinite(raw)
+        ):
+            return changed
+        percentage = min(max(round(raw * 100 / high), 0), 100)
+        if self._values.get(ATTR_PERCENTAGE) == percentage:
+            return changed
+        self._values[ATTR_PERCENTAGE] = percentage
+        return True
 
+    @override
     def _write_payload(self, values: dict[str, Any]) -> dict[str, Any]:
         """Build a write, the speed counted from zero and kept within the device's range."""
         payload = super()._write_payload(values)
@@ -98,6 +111,7 @@ class ESPWeaverFan(ESPWeaverPoweredEntity, FanEntity):
         return payload
 
     @property
+    @override
     def percentage(self) -> int | None:
         """Return the speed as a percentage, or None if the fan has no speed."""
         if not self._has(ATTR_PERCENTAGE):
@@ -107,10 +121,12 @@ class ESPWeaverFan(ESPWeaverPoweredEntity, FanEntity):
         return self._value(ATTR_PERCENTAGE, int)
 
     @property
+    @override
     def current_direction(self) -> str | None:
         """Return the rotation direction, if the device has one."""
         return self._value(ATTR_DIRECTION, str)
 
+    @override
     async def async_turn_on(
         self,
         percentage: int | None = None,
@@ -123,10 +139,12 @@ class ESPWeaverFan(ESPWeaverPoweredEntity, FanEntity):
             values[ATTR_PERCENTAGE] = percentage
         await self._apply(values)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the fan off."""
         await self._apply({ATTR_STATE: False})
 
+    @override
     async def async_set_percentage(self, percentage: int) -> None:
         """Set the speed, treating zero as off the way Home Assistant does."""
         if percentage == 0:
@@ -134,6 +152,7 @@ class ESPWeaverFan(ESPWeaverPoweredEntity, FanEntity):
             return
         await self._apply({ATTR_STATE: True, ATTR_PERCENTAGE: percentage})
 
+    @override
     async def async_set_direction(self, direction: str) -> None:
         """Set the rotation direction."""
         await self._apply({ATTR_DIRECTION: direction})

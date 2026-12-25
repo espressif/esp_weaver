@@ -124,8 +124,8 @@ profile 中声明，对应实体不会生成，且不产生错误提示。
 
 实际产品通常包含多个参数与多种设备类型，应以乐鑫内置定义为基础复制并修改，步骤如下：
 
-1. **复制现有定义。** 节点上报的每种设备类型，在
-   `custom_components/esp_weaver/device_profiles/espressif/classic/` 下均有一份以类型命名的文件（`lightbulb.yaml`、`switch.yaml` 等）；ESP RainMaker Neo 固件对部分参数的上报不同，应使用 `espressif/neo/` 下的同名文件。将该文件的整个
+1. **复制现有定义。** 节点上报的每种设备类型，在 profile 仓库的
+   [`vendors/espressif/classic/`](https://github.com/espressif/esp-weaver-profiles/tree/main/vendors/espressif/classic) 下均有一份以类型命名的文件（`lightbulb.yaml`、`switch.yaml` 等）；ESP RainMaker Neo 固件对部分参数的上报不同，应使用 `vendors/espressif/neo/` 下的同名文件。将该文件的整个
    `- type: ...` 块复制到本文件的 `devices:` 下，每种类型复制一块。某类型无现成文件时，应以结构最接近的定义为基础进行修改。
 2. **对照固件调整。** 使 `type` 与固件上报的设备类型一致、每个 `param`
    与固件参数名一致，再按需增删实体与 attribute。复制得到的块必须整块保留：仅声明新增实体时，原有实体将全部缺失。
@@ -177,7 +177,7 @@ UTF-8 编码。
 |------|------|
 | 实体未生成，且无任何错误提示 | `param` 与固件上报的参数名不完全一致（含大小写）。应核对诊断信息中的 `profiles.reported` |
 | 实体未生成，日志中有包含 `the profile and the device disagree` 的错误记录 | 写出的 `type`、`data_type`、`ui_type`、`properties`、`bounds`、`options` 或 `unit` 与固件上报不一致。改正或删去该字段 |
-| 设备未出现在可选列表中 | 固件广播的 `model` 与 profile 中的不一致（未设置时广播的是工程名），设备不会列出。不带 `model` TXT 记录的固件则列为 Other device |
+| 设备未出现在可选列表中 | 固件广播的 `model` 与 profile 中的不一致（未设置时广播的是工程名），设备不会列出。不带 `model` TXT 记录的固件则列为「其他设备」 |
 | 修改文件后设备无变化 | 尚未在「修复」中确认更新，或未在**配置**对话框中重新选择产品 |
 | 仅声明新增实体后，原有实体全部缺失 | 设备仅按所绑定的这一份 profile 解析，未声明的内容不会从其他文件补齐 |
 | 修改显示名后实体 ID 变更、历史数据丢失 | 误改了 `key`。显示名应通过 `name` 修改，`key` 不得变更 |

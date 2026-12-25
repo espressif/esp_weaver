@@ -5,16 +5,18 @@
 """Tests for the profile-driven text platform."""
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
-from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from aioespweaver.managers.property_manager import WriteOutcome
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
 import pytest
 
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
 from custom_components.esp_weaver.text import MAX_LENGTH, ESPWeaverText
-from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID, record_state_writes
 
 DEVICE = "Time"
 PARAM = "TZ"
@@ -93,3 +95,21 @@ class TestTextWrites:
             TEST_NODE_ID, {DEVICE: {PARAM: "Europe/Berlin"}}
         )
         assert entity.native_value == "Europe/Berlin"
+
+    async def test_refused_value_keeps_current_text(
+        self, hass: HomeAssistant, coordinator: MagicMock
+    ) -> None:
+        """A refused write must not overwrite the shown text."""
+        entity = ESPWeaverText(
+            coordinator, _binding(), TEST_DEVICE_NAME, report={PARAM: "Asia/Shanghai"}
+        )
+        entity.hass = hass
+        entity.entity_id = "text.test"
+        writes = record_state_writes(entity)
+        coordinator.api.set_params = AsyncMock(return_value=WriteOutcome.REFUSED)
+
+        with pytest.raises(HomeAssistantError):
+            await entity.async_set_value("Europe/Berlin")
+
+        assert entity.native_value == "Asia/Shanghai"
+        writes.assert_not_called()

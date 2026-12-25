@@ -4,7 +4,7 @@
 
 """ESP-Weaver climate entity, driven entirely by device profiles."""
 
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE as SERVICE_ATTR_HVAC_MODE,
@@ -16,10 +16,14 @@ from homeassistant.components.climate import (
 from homeassistant.const import Platform
 from homeassistant.exceptions import HomeAssistantError
 
-from .entity import ATTR_STATE, ATTR_TARGET_TEMPERATURE, ESPWeaverThermostatEntity
+from .const import DOMAIN
+from .entity import (
+    ATTR_STATE,
+    ATTR_TARGET_TEMPERATURE,
+    ESPWeaverThermostatEntity,
+    binding_platform_setup,
+)
 from .helpers.binding_types import enum_member
-from .helpers.discovery import binding_platform_setup
-from .identity import DOMAIN
 
 # Writes are HTTP requests the ESP32 takes best one at a time.
 PARALLEL_UPDATES: Final = 1
@@ -42,6 +46,7 @@ class ESPWeaverClimate(ESPWeaverThermostatEntity, ClimateEntity):
     this class.
     """
 
+    @override
     def _configure(self) -> None:
         """Set up the climate entity."""
         self._attr_hvac_modes = self._resolve_hvac_modes()
@@ -78,6 +83,7 @@ class ESPWeaverClimate(ESPWeaverThermostatEntity, ClimateEntity):
             (mode for mode in self._attr_hvac_modes if mode != HVACMode.OFF), None
         )
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Adopt a report, noting an HVAC mode the device was not known to have."""
         return self._apply_checked(
@@ -85,6 +91,7 @@ class ESPWeaverClimate(ESPWeaverThermostatEntity, ClimateEntity):
         )
 
     @property
+    @override
     def hvac_mode(self) -> HVACMode | None:
         """Return the mode the device is in, folding power into it."""
         if self._has(ATTR_STATE) and not self._values.get(ATTR_STATE):
@@ -97,6 +104,7 @@ class ESPWeaverClimate(ESPWeaverThermostatEntity, ClimateEntity):
         return self._running_mode
 
     @property
+    @override
     def fan_mode(self) -> str | None:
         """Return the fan setting, if the device has one."""
         return self._value(ATTR_FAN_MODE, str)
@@ -110,6 +118,7 @@ class ESPWeaverClimate(ESPWeaverThermostatEntity, ClimateEntity):
             values[ATTR_HVAC_MODE] = hvac_mode.value
         return values
 
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Switch the device to a mode, or off."""
         if hvac_mode == HVACMode.OFF:
@@ -139,14 +148,17 @@ class ESPWeaverClimate(ESPWeaverThermostatEntity, ClimateEntity):
             translation_placeholders={"entity": self._binding.name},
         )
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Start the device in the first mode that is not off."""
         await self.async_set_hvac_mode(self._running_mode or FALLBACK_MODE)
 
+    @override
     async def async_turn_off(self) -> None:
         """Stop the device."""
         await self._turn_off()
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Move the setpoint, switching mode too when one came with it, in one write."""
         temperature = kwargs.get(ATTR_TEMPERATURE)
@@ -168,6 +180,7 @@ class ESPWeaverClimate(ESPWeaverThermostatEntity, ClimateEntity):
             return
         await self._apply(values)
 
+    @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Change the fan setting."""
         await self._apply({ATTR_FAN_MODE: fan_mode})

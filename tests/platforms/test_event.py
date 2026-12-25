@@ -7,14 +7,14 @@
 from typing import Any
 from unittest.mock import MagicMock
 
-from homeassistant.components.event import ATTR_EVENT_TYPE, EventDeviceClass
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import PlatformData
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
 import pytest
 
 from custom_components.esp_weaver.event import ESPWeaverEvent
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
+from homeassistant.components.event import ATTR_EVENT_TYPE, EventDeviceClass
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import PlatformData
 from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID
 
 DEVICE = "Button"

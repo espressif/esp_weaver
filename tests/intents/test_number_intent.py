@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import intent
 import pytest
 
-from custom_components.esp_weaver.identity import DOMAIN
+from custom_components.esp_weaver.const import DOMAIN
 from custom_components.esp_weaver.intents import NumberSetValueIntent, _step_precision
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import intent
 
 # ---------------------------------------------------------------------------
 # Fixtures & helpers
@@ -72,7 +72,7 @@ def _make_state(
         "max": max_val,
         "step": step,
         "friendly_name": friendly_name
-        or entity_id.split(".")[-1].replace("_", " ").title(),
+        or entity_id.rsplit(".", maxsplit=1)[-1].replace("_", " ").title(),
     }
     if unit:
         attrs["unit_of_measurement"] = unit
@@ -193,6 +193,18 @@ class TestNumberSetValueIntent:
 
         intent_obj = _make_intent_obj(mock_hass, "number.volume", 101)
         with pytest.raises(intent.IntentHandleError, match="out of range"):
+            await handler.async_handle(intent_obj)
+
+        mock_hass.services.async_call.assert_not_awaited()
+
+    @pytest.mark.parametrize("bad", ["nan", "inf", "-inf"])
+    async def test_non_finite_value_raises(self, handler, mock_hass, bad):
+        """NaN and infinity raise IntentHandleError instead of crashing round()."""
+        state = _make_state("number.volume", "50", min_val=0, max_val=100)
+        mock_hass.states.get.return_value = state
+
+        intent_obj = _make_intent_obj(mock_hass, "number.volume", bad)
+        with pytest.raises(intent.IntentHandleError, match="finite"):
             await handler.async_handle(intent_obj)
 
         mock_hass.services.async_call.assert_not_awaited()

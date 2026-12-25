@@ -5,13 +5,12 @@
 """ESP-Weaver text entity, driven entirely by device profiles."""
 
 import logging
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.text import TextEntity
 from homeassistant.const import Platform
 
-from .entity import ESPWeaverBindingEntity
-from .helpers.discovery import binding_platform_setup
+from .entity import ESPWeaverBindingEntity, binding_platform_setup
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,10 +27,12 @@ class ESPWeaverText(ESPWeaverBindingEntity, TextEntity):
 
     _attr_native_max = MAX_LENGTH
 
+    @override
     def _configure(self) -> None:
         """Set up the text entity."""
         self._attr_native_value = None
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Adopt the string the device reported."""
         value = self._read_primary(reported)
@@ -55,10 +56,12 @@ class ESPWeaverText(ESPWeaverBindingEntity, TextEntity):
         self._attr_native_value = value
         return True
 
+    @override
     async def async_set_value(self, value: str) -> None:
-        """Send a new string to the device and adopt it optimistically."""
+        """Send a new string to the device and adopt it once confirmed."""
+        await self._write(value)
         self._attr_native_value = value
-        await self._write_optimistic(value)
+        self.async_write_ha_state()
 
 
 async_setup_entry = binding_platform_setup(Platform.TEXT, ESPWeaverText)

@@ -1,20 +1,13 @@
 {
   "common": {
-    "problem_conflict": "{param} {field} does not match (product: {declared}; device: {reported})",
-    "problem_not_reported": "The device did not provide: {params}",
     "profile_imported": "Imported {filename}. You can select it from the product list.",
-    "device_online": "Online",
-    "device_offline": "Offline",
     "devices_matched": "Devices matching **{product}**: {count}",
+    "other_device": "Other device",
     "other_devices": "Devices listed as Other device (no model information provided): {silent}",
-    "repository_offline": "If the expected manufacturer is not in the list, check Home Assistant's network connection and try again.",
-    "repository_following": "Profiles are being read from pull request {source} at commit {commit}, instead of the published repository. Clear the pull request field on the first step to use the published repository.",
-    "repository_following_unread": "Profiles are set to be read from pull request {source}, but it has not been read successfully. Clear the pull request field on the first step to use the published repository.",
     "source_builtin": "built-in",
     "source_local": "custom file",
     "source_cached": "saved",
     "source_repo": "online",
-    "source_repo_following": "pull request {source}",
     "mismatch_model": "The device model is missing or does not match the selected product.",
     "mismatch_sdk": "The selected product has no profile for the firmware this device runs.",
     "threshold_high_title": "{device}: {sensor} too high",
@@ -28,6 +21,12 @@
     },
     "profile_missing": {
       "message": "The saved product information for {device} is no longer available. Remove the device, then add it again and select the correct product."
+    },
+    "node_unreachable": {
+      "message": "{device} did not answer at {host}:{port}. Make sure it is powered on and connected to the same network as Home Assistant."
+    },
+    "node_unread": {
+      "message": "{device} answered at {host}:{port} but did not provide the information needed to set it up."
     },
     "min_threshold_too_high": {
       "message": "Minimum threshold ({value}) must be less than maximum threshold ({max_value})."
@@ -49,6 +48,9 @@
     },
     "import_invalid": {
       "message": "The downloaded profile `{filename}` failed validation, so nothing was saved: {detail}"
+    },
+    "upload_invalid": {
+      "message": "The profile `{filename}` failed validation, so nothing was saved: {detail}"
     },
     "import_exists": {
       "message": "`{filename}` already exists. Call the action again with overwrite enabled to replace it."
@@ -103,9 +105,6 @@
     },
     "remote_no_stored_commands": {
       "message": "{entity} has no stored commands to delete."
-    },
-    "upload_invalid": {
-      "message": "The profile `{filename}` failed validation, so nothing was saved: {detail}"
     }
   },
   "config": {
@@ -115,71 +114,10 @@
         "description": "To update a custom product, upload its product profile here.",
         "data": {
           "profile_file": "Product profile",
-          "overwrite": "Replace an existing file with the same name",
-          "repository_source": "Read the repository from a pull request"
+          "overwrite": "Replace an existing file with the same name"
         },
         "data_description": {
-          "overwrite": "Enable only when you intend to replace a custom profile with the same filename.",
-          "repository_source": "Leave empty to use the published repository. Enter a pull request number or URL to use the products generated for its latest commit. The selection remains active until this field is cleared."
-        }
-      },
-      "connection_mode": {
-        "title": "Select connection",
-        "description": "Select how ESP-Weaver connects to the device.\n\n• **Local control**: Find devices connected to the same network as Home Assistant\n• **Cloud control**: Connect through ESP RainMaker",
-        "data": {
-          "connection_mode": "Connection mode"
-        }
-      },
-      "rainmaker_login": {
-        "title": "Sign in to ESP RainMaker",
-        "description": "Sign in to your ESP RainMaker account to view and add its devices.",
-        "data": {
-          "rainmaker_region": "Region",
-          "email": "Email",
-          "password": "Password"
-        },
-        "data_description": {
-          "rainmaker_region": "The ESP RainMaker region where the devices are registered."
-        }
-      },
-      "cloud_action_select": {
-        "title": "Select an action",
-        "description": "Select whether to add a device already in your account or set up a new device over Bluetooth.",
-        "data": {
-          "action": "Action"
-        }
-      },
-      "ble_scan": {
-        "title": "Enter provisioning service name",
-        "description": "Power on your device, then enter the provisioning service name shown in its serial log, for example `PROV_724d86`.",
-        "data": {
-          "device_name": "Provisioning service name"
-        }
-      },
-      "wifi_config": {
-        "title": "Configure Wi-Fi",
-        "description": "Enter the Wi-Fi details that **{device_name}** should use.",
-        "data": {
-          "wifi_ssid": "Wi-Fi SSID",
-          "wifi_password": "Wi-Fi password",
-          "device_pop": "PoP (Proof of Possession credential, optional)"
-        },
-        "data_description": {
-          "device_pop": "The PoP provided with the device, if required."
-        }
-      },
-      "provisioning_failed": {
-        "title": "Device setup did not finish",
-        "description": "The device could not be added: {error}\n\nTry again, or go back to check the Wi-Fi settings.",
-        "data": {
-          "action": "Action"
-        }
-      },
-      "cloud_device_select": {
-        "title": "Select cloud device",
-        "description": "Devices available in your ESP RainMaker account: {device_count}\n\nSelect the device you want to add.",
-        "data": {
-          "selected_device": "Device"
+          "overwrite": "Enable only when you intend to replace a custom profile with the same filename."
         }
       },
       "pop_input": {
@@ -200,7 +138,7 @@
       },
       "profile_vendor": {
         "title": "Select manufacturer",
-        "description": "{result}{repository}",
+        "description": "{result}",
         "data": {
           "vendor": "Manufacturer",
           "action": "Action"
@@ -219,19 +157,11 @@
         "description": "Selected product: **{product}**\n\nDevice model: **{reported_model}**\n\n{reason}\n\nThe device has not been added. Select **Submit** to choose another product while keeping the device connected, or close the dialog to cancel."
       }
     },
-    "progress": {
-      "provisioning": "Setting up **{device_name}**… Wi-Fi credentials are being sent over Bluetooth. This can take a few minutes."
-    },
     "error": {
       "pop_required": "Enter the device PoP.",
       "invalid_pop": "The PoP is invalid. Check it and try again.",
       "cannot_connect": "Could not connect to the device. Make sure it is powered on and connected to the same network as Home Assistant.",
       "invalid_device_selection": "Select a device from the list.",
-      "rainmaker_not_logged_in": "Sign in to ESP RainMaker first.",
-      "rainmaker_login_failed": "Could not sign in to ESP RainMaker. Check your credentials.",
-      "provisioning_failed": "Could not set up the device. Make sure it is in provisioning mode and try again.",
-      "wifi_ssid_required": "Enter the Wi-Fi SSID.",
-      "wifi_password_required": "Wi-Fi password is required. Open networks are not supported.",
       "profile_import_failed": "The profile was not imported, so nothing was saved: {error}",
       "import_bad_filename": "`{filename}` is not a valid profile filename. Use a filename ending in .yaml or .yml, without a directory path.",
       "import_exists": "`{filename}` already exists. Turn on \"Replace an existing file with the same name\" to replace it.",
@@ -242,12 +172,7 @@
       "upload_too_large": "`{filename}` exceeds the {limit} KB profile size limit. Check that you selected the correct file.",
       "upload_unreadable": "Could not read the file you chose: {error}",
       "profile_unknown": "Select a product from the list. Typing only filters the list.",
-      "profile_fetch_failed": "The selected product could not be loaded. Check the network connection or select another product.",
-      "vendor_unknown": "Select a manufacturer from the list. Typing only filters the list.",
-      "provisioning_not_in_cloud": "The device connected to Wi-Fi but has not appeared in your ESP RainMaker account yet. Wait a moment and try again.",
-      "provisioning_ambiguous": "Several devices joined your account during setup ({error}), so the new device could not be identified. No device was added. Select it from the cloud device list instead.",
-      "repository_source_invalid": "Enter a pull request number such as `123`, or the URL of its GitHub page.",
-      "repository_source_unreachable": "`{source}` could not be read from GitHub: {error}"
+      "vendor_unknown": "Select a manufacturer from the list. Typing only filters the list."
     },
     "abort": {
       "already_configured": "This device is already configured.",
@@ -261,29 +186,6 @@
     }
   },
   "selector": {
-    "connection_mode": {
-      "options": {
-        "local": "Local control",
-        "cloud": "Cloud control (ESP RainMaker)"
-      }
-    },
-    "cloud_action": {
-      "options": {
-        "existing": "Add existing device",
-        "provision": "Provision new device over Bluetooth"
-      }
-    },
-    "provisioning_action": {
-      "options": {
-        "retry": "Retry",
-        "back": "Back to Wi-Fi settings"
-      }
-    },
-    "rainmaker_region": {
-      "options": {
-        "global": "Global (api.rainmaker.espressif.com)"
-      }
-    },
     "nav_action": {
       "options": {
         "next": "Next",
@@ -295,7 +197,7 @@
     "step": {
       "init": {
         "title": "Change product",
-        "description": "Current product: **{current}**\n\nSelect the manufacturer of the new product. Changing the product recreates its entities; entities that can be reused retain their history.{repository}",
+        "description": "Current product: **{current}**\n\nSelect the manufacturer of the new product. Changing the product recreates its entities; entities that can be reused retain their history.",
         "data": {
           "vendor": "Manufacturer"
         }
@@ -315,7 +217,6 @@
     },
     "error": {
       "profile_unknown": "Select a product from the list. Typing only filters the list.",
-      "profile_fetch_failed": "The selected product could not be loaded. Check the network connection or select another product.",
       "vendor_unknown": "Select a manufacturer from the list. Typing only filters the list."
     },
     "abort": {
@@ -502,7 +403,12 @@
         }
       },
       "lightbulb": {
-        "name": "Lightbulb"
+        "name": "Lightbulb",
+        "state_attributes": {
+          "intensity": {
+            "name": "Intensity"
+          }
+        }
       }
     },
     "number": {
@@ -708,10 +614,6 @@
       "title": "Product profile {filename} is invalid",
       "description": "ESP-Weaver could not load the profile `{filename}` from `{directory}`, so it is excluded from the product list. Devices already using a stored copy are not affected.\n\nValidation error:\n\n```\n{detail}\n```\n\nCorrect the profile, then run the `esp_weaver.reload` action or reload the integration."
     },
-    "profile_misplaced": {
-      "title": "Product profile {filename} will be removed by an update",
-      "description": "The profile `{filename}` is stored in `{directory}`, which is replaced when ESP-Weaver is updated.\n\nMove the profile to `{custom_dir}` in your Home Assistant configuration directory, then run the `esp_weaver.reload` action. Profiles in that directory are preserved during updates."
-    },
     "profile_update": {
       "title": "Product update available for {product_label}",
       "fix_flow": {
@@ -722,8 +624,7 @@
           }
         },
         "abort": {
-          "profile_update_gone": "The update changed or is no longer available. ESP-Weaver will notify you again if an update is still needed.",
-          "profile_update_fetch_failed": "The product update could not be downloaded. Check Home Assistant's network connection and try again later."
+          "profile_update_gone": "The update changed or is no longer available. ESP-Weaver will notify you again if an update is still needed."
         }
       }
     }
@@ -731,7 +632,7 @@
   "services": {
     "reload": {
       "name": "Reload or import product profiles",
-      "description": "Reloads the local profile directory, online profile catalog, and all ESP-Weaver devices. To import a profile first, provide its URL. A profile that fails validation is not saved.",
+      "description": "Reloads the local profile directory and all ESP-Weaver devices. To import a profile first, provide its URL. A profile that fails validation is not saved.",
       "fields": {
         "url": {
           "name": "URL",

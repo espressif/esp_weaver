@@ -12,9 +12,10 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [master, main]
+  workflow_dispatch:
 
 env:
-  PYTHON_VERSION: "3.13"
+  PYTHON_VERSION: "3.14"
 
 jobs:
   hacs-validate:
@@ -24,14 +25,11 @@ jobs:
       - uses: actions/checkout@v4
 
       # HACS also checks the GitHub repository itself: it must have a
-      # description and topics, and issues must be enabled. `brands` asks
-      # for the domain to be in home-assistant/brands; drop the ignore once
-      # it is.
+      # description and topics, and issues must be enabled.
       - name: HACS Validation
         uses: hacs/action@main
         with:
           category: integration
-          ignore: brands
 
   hassfest-validate:
     name: Hassfest Validation
@@ -59,7 +57,7 @@ jobs:
           pip install "$(grep -E '^ruff==' requirements_test.txt)"
 
       - name: Ruff check
-        run: ruff check custom_components/esp_weaver tests
+        run: ruff check custom_components/esp_weaver tests tools
 
   ruff-format:
     name: Ruff Format
@@ -78,7 +76,7 @@ jobs:
           pip install "$(grep -E '^ruff==' requirements_test.txt)"
 
       - name: Ruff format check
-        run: ruff format --check custom_components/esp_weaver tests
+        run: ruff format --check custom_components/esp_weaver tests tools
 
   codespell:
     name: Codespell
@@ -115,8 +113,7 @@ jobs:
       - name: Run yamllint
         run: |
           yamllint .gitlab-ci.yml .github \
-            custom_components/esp_weaver/quality_scale.yaml \
-            custom_components/esp_weaver/device_profiles
+            custom_components/esp_weaver/quality_scale.yaml
 
   profiles:
     name: Profiles
@@ -134,11 +131,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements_test.txt
 
-      # Duplicate entity keys per device type fail (tools/check_profile_keys.py).
-      # The shipped profiles and the profile code copies are not compared
-      # with esp-weaver-profiles here: the repositories merge independently,
-      # and maintainers run tools/check_shipped_profiles.py and
-      # tools/check_profile_code_sync.py by hand against a local checkout.
+      # Duplicate entity keys per device type fail (tools/check_profile_keys.py),
+      # in the built-in profiles of the esp-weaver-profiles release
+      # requirements_test.txt pins.
       - name: Check profile keys
         run: python tools/check_profile_keys.py
 
@@ -226,9 +221,7 @@ jobs:
             report.xml
           retention-days: 30
 
-  # hacs.json declares 2025.12.5; this job pins pytest-homeassistant-custom-component
-  # 0.13.301 (2025.12.4), the last plugin on the 2025.12 line—2025.12.5 had no
-  # matching plugin release.
+  # hacs.json declares 2026.11.0; pytest-homeassistant 2026.11.0 pins that release.
   pytest-minimum:
     name: Pytest on minimum Home Assistant
     runs-on: ubuntu-latest
@@ -243,7 +236,7 @@ jobs:
       - name: Install dependencies for the minimum supported release
         run: |
           python -m pip install --upgrade pip
-          sed -E 's/^pytest-homeassistant-custom-component==.*/pytest-homeassistant-custom-component==0.13.301/' \
+          sed -E 's/^pytest-homeassistant==.*/pytest-homeassistant==2026.11.0/' \
             requirements_test.txt > requirements_test_minimum.txt
           pip install -r requirements_test_minimum.txt
           python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
@@ -271,7 +264,7 @@ jobs:
         run: |
           pytest tests/ -k config_flow \
             --cov=custom_components.esp_weaver.config_flow \
-            --cov=custom_components.esp_weaver.flows \
+            --cov=custom_components/esp_weaver/flows \
             --cov-report=term-missing \
             --cov-fail-under=100 \
             -v

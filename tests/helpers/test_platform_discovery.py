@@ -7,15 +7,14 @@
 from typing import Any
 from unittest.mock import MagicMock
 
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.dispatcher import async_dispatcher_send
-
-from custom_components.esp_weaver.helpers.discovery import setup_binding_platform
+from custom_components.esp_weaver.entity import setup_binding_platform
 from custom_components.esp_weaver.helpers.signals import (
     signal_binding_discovered,
     signal_binding_removed,
 )
 from custom_components.esp_weaver.profiles import EntityBinding
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from tests.conftest import TEST_NODE_ID, create_mock_config_entry
 
 
@@ -37,7 +36,7 @@ def _create_binding(
 class _RecordingEntity:
     """Stand-in for a platform entity that remembers how it was built."""
 
-    built: list["_RecordingEntity"] = []
+    built: list[_RecordingEntity] = []
 
     def __init__(self, **kwargs: Any) -> None:
         """Record the arguments the discovery wiring passed."""

@@ -12,41 +12,14 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import issue_registry as ir
-import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
-import yaml
-
-from custom_components.esp_weaver import _async_binding_changed
-from custom_components.esp_weaver.const import CONF_NODE_ID, CONF_PROTOCOL
-from custom_components.esp_weaver.data import domain_data
-from custom_components.esp_weaver.helpers.entries import entry_for_node
-from custom_components.esp_weaver.identity import DOMAIN
-from custom_components.esp_weaver.iot.specs.protocols import (
-    PROTOCOL_CLASSIC,
-    PROTOCOL_NEO,
+from aioespweaver.profiles.kept import (
+    KEY_GROUP,
+    KEY_SOURCE,
+    KEY_STORED_AT,
+    PRUNE_GRACE,
+    record_key,
 )
-from custom_components.esp_weaver.profiles import mirror as mirror_module
-from custom_components.esp_weaver.profiles.catalog import (
-    ProfileCatalog,
-    async_fetch_content,
-    async_get_catalog,
-    async_refresh_catalog,
-)
-from custom_components.esp_weaver.profiles.loader import CUSTOM_PROFILE_DIR
-from custom_components.esp_weaver.profiles.mirror import (
-    INDEX_FETCH_TIMEOUT,
-    PROFILE_SOURCES,
-    STORAGE_KEY as MIRROR_STORAGE_KEY,
-    CatalogError,
-    async_get_mirror,
-)
-from custom_components.esp_weaver.profiles.product import (
+from aioespweaver.profiles.product import (
     CATEGORY_CLIMATE,
     CATEGORY_COVERS,
     CATEGORY_LIGHTING,
@@ -62,7 +35,23 @@ from custom_components.esp_weaver.profiles.product import (
     ProductCandidate,
     category_of,
 )
-from custom_components.esp_weaver.profiles.schema import parse_profile_document
+from aioespweaver.profiles.schema import parse_profile_document
+from aioespweaver.profiles.selection import DeviceIdentity, ProfileBinding
+from aioespweaver.specs.protocols import PROTOCOL_CLASSIC, PROTOCOL_NEO
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+import yaml
+
+from custom_components.esp_weaver import _async_binding_changed
+from custom_components.esp_weaver.const import CONF_NODE_ID, CONF_PROTOCOL, DOMAIN
+from custom_components.esp_weaver.data import domain_data
+from custom_components.esp_weaver.helpers.host import entry_for_node
+from custom_components.esp_weaver.profiles.catalog import (
+    ProfileCatalog,
+    async_get_catalog,
+    async_refresh_catalog,
+)
+from custom_components.esp_weaver.profiles.loader import CUSTOM_PROFILE_DIR
 from custom_components.esp_weaver.profiles.selection import (
     ISSUE_DATA_HASH,
     ISSUE_DATA_PRODUCT,
@@ -70,39 +59,34 @@ from custom_components.esp_weaver.profiles.selection import (
     ISSUE_DATA_SOURCE,
     ISSUE_UPDATE_PREFIX,
     OPTION_PROFILE,
-    DeviceIdentity,
-    ProfileBinding,
+    STORAGE_KEY,
     ProfileMissingError,
+    ProfileStore,
     async_bind,
+    async_get_store,
     async_prune_store,
     async_registry_for_candidate,
     async_registry_for_entry,
     async_sync_binding_issues,
+    binding_of,
     entries_to_update,
     entry_sdk,
     options_with_binding,
     update_issue_id,
 )
-from custom_components.esp_weaver.profiles.store import (
-    KEY_GROUP,
-    KEY_SOURCE,
-    KEY_STORED_AT,
-    PRUNE_GRACE,
-    STORAGE_KEY,
-    ProfileStore,
-    async_get_store,
-    record_key,
-)
 from custom_components.esp_weaver.repairs import (
-    ABORT_FETCH_FAILED,
     ABORT_GONE,
     STEP_CONFIRM,
     ProfileUpdateFlow,
     async_create_fix_flow,
 )
+from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import issue_registry as ir
 from tests.conftest import TEST_HOST, TEST_PORT
 
-REPO = PROFILE_SOURCES[0]
 # The SDK of every device here: an entry that names no protocol is classic.
 CLASSIC = PROTOCOL_CLASSIC.key
 
@@ -254,77 +238,9 @@ def _issue_ids(hass: HomeAssistant) -> list[str]:
 def _backdate(store: ProfileStore, candidate: ProductCandidate) -> None:
     """Make a stored record old enough for a prune to consider it."""
     old = datetime.now(UTC) - PRUNE_GRACE - timedelta(minutes=1)
-    store._products[record_key(candidate.id, candidate.hash)][KEY_STORED_AT] = (
+    store._kept._records[record_key(candidate.id, candidate.hash)][KEY_STORED_AT] = (
         old.isoformat()
     )
-
-
-def _index(
-    *candidates: ProductCandidate,
-    path_of: str = "vendors/{vendor}/classic/{product}.yaml",
-) -> str:
-    """Return an index document listing these candidates, filed as classic products."""
-    return json.dumps(
-        {
-            "version": 1,
-            "products": [
-                {
-                    "vendor": c.vendor,
-                    "product": c.product,
-                    "product_label": c.label,
-                    "path": path_of.format(vendor=c.vendor, product=c.product),
-                    "hash": c.hash,
-                    "category": c.category,
-                }
-                for c in candidates
-            ],
-        }
-    )
-
-
-def _serve(
-    aioclient_mock: AiohttpClientMocker, *docs: dict[str, Any], base: str = REPO
-) -> list[ProductCandidate]:
-    """Have a source serve an index listing these documents, and the documents."""
-    candidates = [_candidate(SOURCE_REPO, doc) for doc in docs]
-    aioclient_mock.get(base + "index.json", text=_index(*candidates))
-    for candidate, doc in zip(candidates, docs, strict=True):
-        aioclient_mock.get(
-            base + f"vendors/{candidate.vendor}/classic/{candidate.product}.yaml",
-            text=yaml.safe_dump(doc),
-        )
-    return candidates
-
-
-# Captured before the autouse fixture in conftest replaces it.
-_REAL_FETCH_INDEX = mirror_module.async_fetch_index
-
-
-async def _pick(
-    hass: HomeAssistant, product: str = "acme/plug", *, fails: bool = False
-) -> ProfileCatalog:
-    """Do what picking a repository product in the flow does, then relist.
-
-    The fetch is expected to fail when ``fails``; the error is swallowed.
-    """
-    [listed] = [
-        c
-        for c in (await async_get_catalog(hass)).by_id(product)
-        if c.source == SOURCE_REPO
-    ]
-    try:
-        await async_fetch_content(hass, listed)
-    except CatalogError:
-        assert fails
-    else:
-        assert not fails
-    return await async_refresh_catalog(hass, online=False)
-
-
-@pytest.fixture
-def repository(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Let the catalog go to the (mocked) network for the repository."""
-    monkeypatch.setattr(mirror_module, "async_fetch_index", _REAL_FETCH_INDEX)
 
 
 class TestBinding:
@@ -338,11 +254,11 @@ class TestBinding:
         )
 
         assert entry.options["other"] == 1
-        assert ProfileBinding.from_entry(entry) == binding
+        assert binding_of(entry) == binding
 
     def test_the_option_holds_id_source_and_hash_only(self) -> None:
         """Nothing in it marks a binding as tentative; every binding is a choice."""
-        option = ProfileBinding("acme/plug", SOURCE_LOCAL, "abc").as_option()
+        option = ProfileBinding("acme/plug", SOURCE_LOCAL, "abc").as_stored()
         assert option == {"id": "acme/plug", "source": SOURCE_LOCAL, "hash": "abc"}
 
     @pytest.mark.parametrize(
@@ -361,7 +277,7 @@ class TestBinding:
     ) -> None:
         """An entry with no binding, or a damaged one, reads as unbound."""
         entry = MockConfigEntry(domain=DOMAIN, options=options)
-        assert ProfileBinding.from_entry(entry) is None
+        assert binding_of(entry) is None
 
     def test_for_candidate_takes_id_source_and_hash(self) -> None:
         """The binding remembers the content, and where it was found."""
@@ -669,7 +585,7 @@ class TestStore:
         store = await async_get_store(hass)
         candidate = _candidate()
         await store.async_put(candidate)
-        record = store._products[record_key(candidate.id, candidate.hash)]
+        record = store._kept._records[record_key(candidate.id, candidate.hash)]
         if stored_at is None:
             del record[KEY_STORED_AT]
         else:
@@ -725,7 +641,7 @@ class TestCatalog:
         candidate = _candidate(SOURCE_REPO)
         await (await async_get_store(hass)).async_put(candidate)
 
-        catalog = await async_refresh_catalog(hass, online=False)
+        catalog = await async_refresh_catalog(hass)
 
         [offered] = catalog.by_id("acme/plug")
         assert offered.source == SOURCE_CACHED
@@ -740,7 +656,7 @@ class TestCatalog:
             self._write_local, hass, _doc(product_label="Mine"), "plug.yaml"
         )
 
-        catalog = await async_refresh_catalog(hass, online=False)
+        catalog = await async_refresh_catalog(hass)
 
         copies = catalog.by_id("acme/plug")
         assert [(c.source, c.label) for c in copies] == [
@@ -760,7 +676,7 @@ class TestCatalog:
             self._write_local, hass, _doc(product_label="Two"), "two.yaml"
         )
 
-        catalog = await async_refresh_catalog(hass, online=False)
+        catalog = await async_refresh_catalog(hass)
 
         assert [(c.label, c.location) for c in catalog.by_id("acme/plug")] == [
             ("One", "one.yaml"),
@@ -829,10 +745,8 @@ class TestCatalog:
             "bad.yaml",
         )
 
-        described = (await async_refresh_catalog(hass, online=False)).describe()
+        described = (await async_refresh_catalog(hass)).describe()
 
-        assert described["online"] is False
-        assert described["repository_synced_at"] is None
         assert SWITCH_PRODUCT in [p["id"] for p in described["products"]]
         assert [p["kind"] for p in described["problems"]] == ["invalid"]
 
@@ -843,585 +757,32 @@ class TestCatalog:
         )
         assert first is second
 
-
-class TestRepositoryCopy:
-    """The local copy of the repository.
-
-    Its index is refreshed online, a file downloaded when its product is
-    picked, and everything is listed from offline.
-    """
-
-    @pytest.fixture(autouse=True)
-    def _config_dir(self, own_config_dir: Path) -> None:
-        """Write profiles somewhere this test owns."""
-
-    async def test_going_online_lists_the_index_and_picking_a_product_downloads(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
+    async def test_a_cached_copy_and_a_local_copy_are_both_offered(
+        self, hass: HomeAssistant
     ) -> None:
-        """The refresh costs the index alone; a file comes when its product is picked."""
-        [listed] = _serve(aioclient_mock, _doc())
-
-        online = await async_refresh_catalog(hass, online=True)
-
-        assert aioclient_mock.call_count == 1
-        assert online.online is True
-        assert online.index_error == ""
-        assert online.repository_synced_at is not None
-        [offered] = online.by_id("acme/plug")
-        assert offered.source == SOURCE_REPO
-        assert offered.content is None
-        assert offered.hash == listed.hash
-        assert offered.location == "vendors/acme/classic/plug.yaml"
-        assert offered.key == "repo:vendors/acme/classic/plug.yaml"
-        assert offered.url == REPO + "vendors/acme/classic/plug.yaml"
-        assert offered.category == CATEGORY_SWITCHES
-
-        picked = await _pick(hass)
-
-        assert aioclient_mock.call_count == 2
-        [held] = picked.by_id("acme/plug")
-        assert held.content is not None
-        assert held.hash == listed.hash
-        assert held.key == offered.key
-        assert picked.online is False
-        assert picked.repository_synced_at == online.repository_synced_at
-
-    async def test_only_the_picked_product_s_file_is_downloaded(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """Picking one product fetches one file; the vendor's others stay listings."""
-        _serve(
-            aioclient_mock,
-            _doc(),
-            _doc(product="other"),
-            _doc(vendor="other", product="thing"),
-        )
-        await async_refresh_catalog(hass, online=True)
-
-        catalog = await _pick(hass, "acme/plug")
-
-        assert aioclient_mock.call_count == 2
-        [plug] = catalog.by_id("acme/plug")
-        [other] = catalog.by_id("acme/other")
-        [thing] = catalog.by_id("other/thing")
-        assert plug.content is not None
-        assert other.content is None
-        assert thing.content is None
-
-    async def test_a_product_held_at_the_promised_hash_costs_nothing_to_pick(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """The second pick, and every pick offline after it, makes no request."""
-        _serve(aioclient_mock, _doc())
-        await async_refresh_catalog(hass, online=True)
-        await _pick(hass)
-        aioclient_mock.clear_requests()
-        aioclient_mock.get(REPO + "vendors/acme/classic/plug.yaml", exc=TimeoutError())
-
-        catalog = await _pick(hass)
-
-        assert aioclient_mock.call_count == 0
-        [held] = catalog.by_id("acme/plug")
-        assert held.content is not None
-
-    async def test_a_held_product_the_index_moved_past_is_fetched_when_picked(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """Picking gives the version the index promises, not the one held."""
-        [old] = _serve(aioclient_mock, _doc())
-        await async_refresh_catalog(hass, online=True)
-        await _pick(hass)
-        aioclient_mock.clear_requests()
-        [new] = _serve(aioclient_mock, _doc(entity_name="Relay"))
-        # The sync would refresh it too; go past that to the pick itself.
-        mirror = await async_get_mirror(hass)
-        mirror._products["vendors/acme/classic/plug.yaml"]["hash"] = new.hash
-        [stale] = (await async_refresh_catalog(hass, online=False)).by_id("acme/plug")
-        assert stale.hash == old.hash
-
-        fetched = await async_fetch_content(hass, stale)
-
-        assert fetched.hash == new.hash
-        assert aioclient_mock.call_count == 1
-        [held] = (await async_refresh_catalog(hass, online=False)).by_id("acme/plug")
-        assert held.hash == new.hash
-
-    async def test_a_stale_product_whose_fetch_fails_is_picked_as_held(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """Offline, the version held is what the device gets, with a warning."""
-        [old] = _serve(aioclient_mock, _doc())
-        await async_refresh_catalog(hass, online=True)
-        await _pick(hass)
-        mirror = await async_get_mirror(hass)
-        mirror._products["vendors/acme/classic/plug.yaml"]["hash"] = "0000000000000000"
-        aioclient_mock.clear_requests()
-        aioclient_mock.get(REPO + "vendors/acme/classic/plug.yaml", exc=TimeoutError())
-        [stale] = (await async_refresh_catalog(hass, online=False)).by_id("acme/plug")
-
-        fetched = await async_fetch_content(hass, stale)
-
-        assert fetched.hash == old.hash
-        assert fetched.content is not None
-        assert "stays at its held version" in caplog.text
-
-    async def test_the_copy_is_read_back_after_a_restart(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """A household that downloaded a product once picks it offline for good."""
-        _serve(aioclient_mock, _doc(), _doc(vendor="other", product="thing"))
-        await async_refresh_catalog(hass, online=True)
-        await _pick(hass)
-        domain_data(hass).mirror = None  # As a restart would leave it.
-
-        catalog = await async_refresh_catalog(hass, online=False)
-
-        assert aioclient_mock.call_count == 2
-        [offered] = catalog.by_id("acme/plug")
-        assert offered.content is not None
-        [other] = catalog.by_id("other/thing")
-        assert other.content is None
-        assert catalog.repository_synced_at is not None
-
-    async def test_a_mapping_in_the_copy_keeps_its_keys_across_a_restart(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """A product picked offline maps the numbers it mapped when downloaded."""
-        _serve(aioclient_mock, _keyed_doc())
-        await async_refresh_catalog(hass, online=True)
-        [picked] = (await _pick(hass)).by_id("acme/plug")
-        domain_data(hass).mirror = None  # As a restart would leave it.
-
-        catalog = await async_refresh_catalog(hass, online=False)
-
-        [offered] = catalog.by_id("acme/plug")
-        assert offered.content is not None
-        assert offered.content == picked.content
-        now = _mappings(offered.content)
-        assert _keys(now["map"]) == [("int", 0), ("int", 1), ("int", 2)]
-        assert _keys(now["state_when"]) == [("bool", False)]
-
-    async def test_an_unchanged_product_is_not_downloaded_again(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """The second refresh costs the index and nothing else; nor does picking again."""
-        _serve(aioclient_mock, _doc())
-        await async_refresh_catalog(hass, online=True)
-        await _pick(hass)
-
-        await async_refresh_catalog(hass, online=True)
-        await _pick(hass)
-
-        assert aioclient_mock.call_count == 3
-
-    async def test_a_changed_product_replaces_the_copy_s_version(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """A held product whose hash moved is refreshed with the index, unasked.
-
-        That is what raises the update repairs for the devices bound to it.
-        """
-        [old] = _serve(aioclient_mock, _doc())
-        await async_refresh_catalog(hass, online=True)
-        await _pick(hass)
-        aioclient_mock.clear_requests()
-        [new] = _serve(aioclient_mock, _doc(entity_name="Relay"))
-
-        catalog = await async_refresh_catalog(hass, online=True)
-
-        assert new.hash != old.hash
-        assert aioclient_mock.call_count == 2
-        [offered] = catalog.by_id("acme/plug")
-        assert offered.hash == new.hash
-        assert offered.content is not None
-        assert offered.content["devices"][0]["entities"][0]["name"] == "Relay"
-
-    async def test_a_changed_product_nobody_holds_is_only_relisted(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """The index's new word is taken; the file waits for someone to want it."""
-        _serve(aioclient_mock, _doc())
-        await async_refresh_catalog(hass, online=True)
-        aioclient_mock.clear_requests()
-        [new] = _serve(aioclient_mock, _doc(entity_name="Relay"))
-
-        catalog = await async_refresh_catalog(hass, online=True)
-
-        assert aioclient_mock.call_count == 1
-        [offered] = catalog.by_id("acme/plug")
-        assert offered.hash == new.hash
-        assert offered.content is None
-
-    async def test_a_product_no_longer_listed_leaves_the_copy(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """The copy follows the index; a withdrawn product is not offered any more."""
-        _serve(aioclient_mock, _doc(), _doc(product="other"))
-        await async_refresh_catalog(hass, online=True)
-        aioclient_mock.clear_requests()
-        _serve(aioclient_mock, _doc())
-
-        catalog = await async_refresh_catalog(hass, online=True)
-
-        assert catalog.by_id("acme/plug") != []
-        assert catalog.by_id("acme/other") == []
-
-    async def test_a_file_that_fails_to_download_keeps_the_copy_s_version(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """One bad download neither loses the product nor stops the others."""
-        [old] = _serve(aioclient_mock, _doc(), _doc(product="other"))[:1]
-        await async_refresh_catalog(hass, online=True)
-        await _pick(hass)
-        aioclient_mock.clear_requests()
-        changed = _candidate(SOURCE_REPO, _doc(entity_name="Relay"))
-        other = _candidate(SOURCE_REPO, _doc(product="other", entity_name="Relay"))
-        aioclient_mock.get(REPO + "index.json", text=_index(changed, other))
-        aioclient_mock.get(REPO + "vendors/acme/classic/plug.yaml", status=404)
-        aioclient_mock.get(
-            REPO + "vendors/acme/classic/other.yaml",
-            text=yaml.safe_dump(_doc(product="other", entity_name="Relay")),
-        )
-
-        catalog = await async_refresh_catalog(hass, online=True)
-
-        [plug] = catalog.by_id("acme/plug")
-        assert plug.hash == old.hash
-        assert plug.content is not None
-        [refreshed] = catalog.by_id("acme/other")
-        assert refreshed.hash == other.hash
-        assert "1 profiles could not be downloaded" in catalog.index_error
-        assert "HTTP 404" in catalog.index_error
-        # The stale copy is offered until the file comes; picking the product
-        # tries once more.
-        aioclient_mock.clear_requests()
-        aioclient_mock.get(
-            REPO + "vendors/acme/classic/plug.yaml",
-            text=yaml.safe_dump(_doc(entity_name="Relay")),
-        )
-        [plug] = (await _pick(hass)).by_id("acme/plug")
-        assert plug.hash == changed.hash
-
-    async def test_a_product_whose_download_fails_stays_listed_without_content(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """The listing stands and says why; picking it tries the file once more."""
-        listed = _candidate(SOURCE_REPO)
-        aioclient_mock.get(REPO + "index.json", text=_index(listed))
-        aioclient_mock.get(REPO + "vendors/acme/classic/plug.yaml", exc=TimeoutError())
-        await async_refresh_catalog(hass, online=True)
-
-        catalog = await _pick(hass, fails=True)
-
-        [offered] = catalog.by_id("acme/plug")
-        assert offered.content is None
-        with pytest.raises(CatalogError, match="TimeoutError"):
-            await async_fetch_content(hass, offered)
-
-    async def test_a_file_that_does_not_match_the_index_is_not_taken(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """An index that lies about its files is not one to bind devices to."""
-        listed = ProductCandidate(
-            "acme", "plug", "Acme Plug", SOURCE_REPO, "0000000000000000"
-        )
-        aioclient_mock.get(REPO + "index.json", text=_index(listed))
-        aioclient_mock.get(
-            REPO + "vendors/acme/classic/plug.yaml", text=yaml.safe_dump(_doc())
-        )
-        await async_refresh_catalog(hass, online=True)
-
-        catalog = await _pick(hass, fails=True)
-
-        [offered] = catalog.by_id("acme/plug")
-        assert offered.content is None
-        with pytest.raises(CatalogError, match="does not match the index"):
-            await async_fetch_content(hass, offered)
-
-    async def test_a_refresh_that_fails_leaves_the_copy_as_it_was(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """No internet: the list shows the repository as last seen, and says so."""
-        _serve(aioclient_mock, _doc())
-        first = await async_refresh_catalog(hass, online=True)
-        await _pick(hass)
-        aioclient_mock.clear_requests()
-        for base in PROFILE_SOURCES:
-            aioclient_mock.get(base + "index.json", exc=TimeoutError())
-
-        catalog = await async_refresh_catalog(hass, online=True)
-
-        [kept] = catalog.by_id("acme/plug")
-        assert kept.content is not None
-        assert "TimeoutError" in catalog.index_error
-        assert catalog.repository_synced_at == first.repository_synced_at
-        # The failure is remembered by the offline builds that follow, so the
-        # form coming back from a later step still carries the notice.
-        offline = await async_refresh_catalog(hass, online=False)
-        assert offline.index_error == catalog.index_error
-
-    async def test_a_second_source_is_tried_when_the_first_fails(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        monkeypatch: pytest.MonkeyPatch,
-        repository: None,
-    ) -> None:
-        """Adding a base to ``PROFILE_SOURCES`` is all a fallback takes."""
-        second = "https://mirror.invalid/esp-weaver-profiles/"
-        monkeypatch.setattr(mirror_module, "PROFILE_SOURCES", (REPO, second))
-        aioclient_mock.get(REPO + "index.json", status=500)
-        _serve(aioclient_mock, _doc(), base=second)
-        await async_refresh_catalog(hass, online=True)
-
-        catalog = await _pick(hass)
-
-        [offered] = catalog.by_id("acme/plug")
-        assert offered.url is not None
-        assert offered.url.startswith(second)
-        assert offered.content is not None
-
-    async def test_listing_the_repository_gives_each_source_a_short_timeout(
-        self,
-        hass: HomeAssistant,
-        monkeypatch: pytest.MonkeyPatch,
-        repository: None,
-    ) -> None:
-        """A form waiting on the list must not wait one full download timeout per source.
-
-        Each source is asked with the short index timeout, and one that fails
-        does not stop the next from being tried.
-        """
-        second = "https://mirror.invalid/esp-weaver-profiles/"
-        monkeypatch.setattr(mirror_module, "PROFILE_SOURCES", (REPO, second))
-        asked: list[tuple[str, Any]] = []
-
-        async def _refuse(
-            _hass: HomeAssistant, url: str, _limit: int, timeout: Any = None
-        ) -> str:
-            asked.append((url, timeout))
-            raise CatalogError(f"TimeoutError fetching {url}")
-
-        monkeypatch.setattr(mirror_module, "_fetch_text", _refuse)
-
-        catalog = await async_refresh_catalog(hass, online=True)
-
-        assert [url for url, _ in asked] == [REPO + "index.json", second + "index.json"]
-        assert all(timeout is INDEX_FETCH_TIMEOUT for _, timeout in asked)
-        assert catalog.by_id(SWITCH_PRODUCT) != []
-        assert "TimeoutError" in catalog.index_error
-
-    @pytest.mark.parametrize(
-        "body",
-        [
-            "not json",
-            json.dumps({"version": 2, "products": []}),
-            json.dumps({"version": 1, "products": [{"vendor": "acme"}]}),
-            json.dumps(
-                {
-                    "version": 1,
-                    "products": [
-                        {
-                            "vendor": "acme",
-                            "product": "plug",
-                            "path": "vendors/acme/classic/plug.yaml",
-                            # A hash is exactly as long as the schema computes.
-                            "hash": "0123456789abcdef0",
-                        }
-                    ],
-                }
-            ),
-        ],
-    )
-    async def test_an_unusable_index_is_reported_not_raised(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-        body: str,
-    ) -> None:
-        """The list still comes up, saying the repository could not be read."""
-        for base in PROFILE_SOURCES:
-            aioclient_mock.get(base + "index.json", text=body)
-
-        catalog = await async_refresh_catalog(hass, online=True)
-
-        assert catalog.by_id(SWITCH_PRODUCT) != []
-        assert catalog.by_id("acme/plug") == []
-        assert "not usable" in catalog.index_error
-
-    async def test_an_oversized_index_is_refused(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        monkeypatch: pytest.MonkeyPatch,
-        repository: None,
-    ) -> None:
-        """Whatever is that big is not the index."""
-        monkeypatch.setattr(mirror_module, "MAX_INDEX_SIZE", 16)
-        for base in PROFILE_SOURCES:
-            aioclient_mock.get(base + "index.json", text="x" * 64)
-
-        catalog = await async_refresh_catalog(hass, online=True)
-
-        assert "larger than" in catalog.index_error
-
-    async def test_a_leading_slash_in_a_path_is_tolerated(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """The file is fetched from under the base either way."""
-        [listed] = _serve(aioclient_mock, _doc())
-        aioclient_mock.clear_requests()
-        aioclient_mock.get(
-            REPO + "index.json",
-            text=_index(listed, path_of="/vendors/{vendor}/classic/{product}.yaml"),
-        )
-        aioclient_mock.get(
-            REPO + "vendors/acme/classic/plug.yaml", text=yaml.safe_dump(_doc())
-        )
-        await async_refresh_catalog(hass, online=True)
-
-        catalog = await _pick(hass)
-
-        [offered] = catalog.by_id("acme/plug")
-        assert offered.url == REPO + "vendors/acme/classic/plug.yaml"
-        assert offered.content is not None
-
-    async def test_a_cached_copy_and_the_repository_s_are_both_offered(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-    ) -> None:
-        """The kept copy and the repository entry are two choices, even when equal."""
-        candidate = _candidate(SOURCE_REPO)
+        """The kept copy and a local file are two choices, even when equal."""
+        doc = _doc()
+        candidate = _candidate(SOURCE_LOCAL, doc)
         await (await async_get_store(hass)).async_put(candidate)
-        _serve(aioclient_mock, _doc())
-        await async_refresh_catalog(hass, online=True)
+        await hass.async_add_executor_job(self._write_local, hass, doc, "plug.yaml")
 
-        catalog = await _pick(hass)
+        catalog = await async_refresh_catalog(hass)
 
         assert [c.source for c in catalog.by_id("acme/plug")] == [
+            SOURCE_LOCAL,
             SOURCE_CACHED,
-            SOURCE_REPO,
         ]
         # Each copy is found by its own source; the same content from a source
         # that does not offer it is not.
-        listed = catalog.by_hash(candidate.hash, "acme/plug", SOURCE_REPO)
-        assert listed is not None
-        assert listed.source == SOURCE_REPO
+        local = catalog.by_hash(candidate.hash, "acme/plug", SOURCE_LOCAL)
+        assert local is not None
+        assert local.source == SOURCE_LOCAL
         kept = catalog.by_hash(candidate.hash, "acme/plug", SOURCE_CACHED)
         assert kept is not None
         assert kept.source == SOURCE_CACHED
-        assert catalog.by_hash(candidate.hash, "acme/plug", SOURCE_LOCAL) is None
-        assert catalog.by_hash(candidate.hash, "acme/other", SOURCE_REPO) is None
-        assert catalog.by_hash("nope", "acme/plug", SOURCE_REPO) is None
-
-    async def test_a_record_the_schema_refuses_is_dropped_with_a_warning(
-        self,
-        hass: HomeAssistant,
-        hass_storage: dict[str, Any],
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """Content another release wrote is dropped, the listing kept.
-
-        A record that is not one at all is dropped whole.
-        """
-        good = _candidate(SOURCE_REPO)
-        bad = _candidate(SOURCE_REPO, _doc(product="bad"))
-        hass_storage[MIRROR_STORAGE_KEY] = {
-            "version": 1,
-            "minor_version": 1,
-            "key": MIRROR_STORAGE_KEY,
-            "data": {
-                "synced_at": "2026-01-01T00:00:00+00:00",
-                "products": {
-                    "acme/plug": {
-                        "vendor": "acme",
-                        "product": "plug",
-                        "product_label": "Acme Plug",
-                        "model": "T1",
-                        "path": "vendors/acme/classic/plug.yaml",
-                        "url": REPO + "vendors/acme/classic/plug.yaml",
-                        "hash": good.hash,
-                        "content": good.content,
-                    },
-                    "acme/bad": {
-                        "vendor": "acme",
-                        "product": "bad",
-                        "product_label": "Acme Plug",
-                        "model": "T1",
-                        "path": "vendors/acme/classic/bad.yaml",
-                        "url": REPO + "vendors/acme/classic/bad.yaml",
-                        "hash": bad.hash,
-                        "content": {"version": 1},
-                    },
-                    "acme/worse": "not a record",
-                    "acme/worst": {"content": {"version": 1}},
-                },
-            },
-        }
-
-        mirror = await async_get_mirror(hass)
-
-        offered = {c.id: c for c in mirror.candidates()}
-        assert sorted(offered) == ["acme/bad", "acme/plug"]
-        assert offered["acme/plug"].content is not None
-        assert offered["acme/bad"].content is None
-        assert offered["acme/bad"].hash == bad.hash
-        assert mirror.synced_at == "2026-01-01T00:00:00+00:00"
-        assert "acme/bad is dropped" in caplog.text
-        assert "acme/worse is dropped" in caplog.text
-        assert "acme/worst is dropped" in caplog.text
+        assert catalog.by_hash(candidate.hash, "acme/plug", SOURCE_BUILTIN) is None
+        assert catalog.by_hash(candidate.hash, "acme/other", SOURCE_LOCAL) is None
+        assert catalog.by_hash("nope", "acme/plug", SOURCE_LOCAL) is None
 
 
 class TestCategory:
@@ -1473,116 +834,6 @@ class TestCategory:
         assert candidate.category_rank == CATEGORY_ORDER.index(CATEGORY_SWITCHES)
         unplaced = ProductCandidate("v", "p", "P", SOURCE_REPO, "1", category="odd")
         assert unplaced.category_rank == len(CATEGORY_ORDER)
-
-
-class TestFetchContent:
-    """Downloading a listed product before it can be bound."""
-
-    async def test_content_in_hand_is_returned_as_is(self, hass: HomeAssistant) -> None:
-        """A local or cached candidate has nothing to fetch."""
-        candidate = _candidate()
-        assert await async_fetch_content(hass, candidate) is candidate
-
-    async def test_a_listing_without_a_url_cannot_be_fetched(
-        self, hass: HomeAssistant
-    ) -> None:
-        """Defensive: the index always gives a path, but the type allows None."""
-        with pytest.raises(CatalogError, match="neither content nor a URL"):
-            await async_fetch_content(
-                hass, ProductCandidate("acme", "plug", "Plug", SOURCE_REPO, "abc")
-            )
-
-    async def test_a_file_candidate_without_content_is_refused(
-        self, hass: HomeAssistant
-    ) -> None:
-        """Defensive: a local or cached candidate is never built without content."""
-        with pytest.raises(CatalogError, match="has no content"):
-            await async_fetch_content(
-                hass, ProductCandidate("acme", "plug", "Plug", SOURCE_LOCAL, "abc")
-            )
-
-    async def test_the_download_is_validated_and_checked_against_the_index(
-        self, hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """What comes back is a candidate with content and the promised hash."""
-        real = _candidate(SOURCE_REPO)
-        listed = ProductCandidate(
-            "acme", "plug", "Acme Plug", SOURCE_REPO, real.hash, url=REPO + "p.yaml"
-        )
-        aioclient_mock.get(REPO + "p.yaml", text=yaml.safe_dump(_doc()))
-
-        fetched = await async_fetch_content(hass, listed)
-
-        assert fetched.content is not None
-        assert fetched.hash == real.hash
-        assert fetched.source == SOURCE_REPO
-        assert fetched.url == REPO + "p.yaml"
-
-    async def test_a_download_that_differs_from_the_index_is_refused(
-        self, hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """An index that lies about its files is not one to bind devices to."""
-        listed = ProductCandidate(
-            "acme", "plug", "Plug", SOURCE_REPO, "0000000000000000", url=REPO + "p"
-        )
-        aioclient_mock.get(REPO + "p", text=yaml.safe_dump(_doc()))
-
-        with pytest.raises(CatalogError, match="does not match the index"):
-            await async_fetch_content(hass, listed)
-
-    async def test_a_download_that_is_another_product_is_refused(
-        self, hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """A file's own vendor and product win; listed under another id, it lies."""
-        other = _candidate(SOURCE_REPO, _doc(vendor="acme", product="other"))
-        listed = ProductCandidate(
-            "acme", "plug", "Plug", SOURCE_REPO, other.hash, url=REPO + "p"
-        )
-        aioclient_mock.get(
-            REPO + "p", text=yaml.safe_dump(_doc(vendor="acme", product="other"))
-        )
-
-        with pytest.raises(CatalogError, match="got acme/other@"):
-            await async_fetch_content(hass, listed)
-
-    async def test_a_download_that_is_not_a_profile_is_refused(
-        self, hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-    ) -> None:
-        """Schema errors come back as catalog errors, with the reason."""
-        listed = ProductCandidate(
-            "acme", "plug", "Plug", SOURCE_REPO, "abc", url=REPO + "p"
-        )
-        aioclient_mock.get(
-            REPO + "p",
-            text="version: 1\nvendor: acme\nproduct: thing\nmodel: T1\ndevices: [{nope: 1}]\n",
-        )
-
-        with pytest.raises(CatalogError):
-            await async_fetch_content(hass, listed)
-
-    @pytest.mark.parametrize(
-        ("response", "message"),
-        [
-            ({"status": 404}, "HTTP 404"),
-            ({"exc": TimeoutError()}, "TimeoutError"),
-            ({"content": b"\xff\xfe"}, "not UTF-8"),
-        ],
-    )
-    async def test_a_failed_download_says_why(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        response: dict[str, Any],
-        message: str,
-    ) -> None:
-        """The error names the URL and the failure."""
-        listed = ProductCandidate(
-            "acme", "plug", "Plug", SOURCE_REPO, "abc", url=REPO + "p"
-        )
-        aioclient_mock.get(REPO + "p", **response)
-
-        with pytest.raises(CatalogError, match=message):
-            await async_fetch_content(hass, listed)
 
 
 class TestRegistryForEntry:
@@ -1680,7 +931,7 @@ class TestRegistryForEntry:
 
         binding = await async_bind(hass, entry, candidate)
 
-        assert ProfileBinding.from_entry(entry) == binding
+        assert binding_of(entry) == binding
         assert (await async_get_store(hass)).get(binding.id, binding.hash) is not None
         registry = await async_registry_for_entry(hass, entry)
         assert registry.product_id == candidate.id
@@ -1710,7 +961,7 @@ class TestSyncBindingIssues:
         (own_config_dir / CUSTOM_PROFILE_DIR / "plug.yaml").write_text(
             yaml.safe_dump(_doc(entity_name="New"))
         )
-        catalog = await async_refresh_catalog(hass, online=False)
+        catalog = await async_refresh_catalog(hass)
 
         async_sync_binding_issues(hass, catalog)
 
@@ -1804,11 +1055,11 @@ class TestSyncBindingIssues:
         plug = own_config_dir / CUSTOM_PROFILE_DIR / "plug.yaml"
         plug.parent.mkdir()
         plug.write_text(yaml.safe_dump(_doc(entity_name="New")))
-        async_sync_binding_issues(hass, await async_refresh_catalog(hass, online=False))
+        async_sync_binding_issues(hass, await async_refresh_catalog(hass))
         assert _issue_ids(hass) == [update_issue_id("acme/plug", SOURCE_LOCAL)]
 
         plug.unlink()
-        async_sync_binding_issues(hass, await async_refresh_catalog(hass, online=False))
+        async_sync_binding_issues(hass, await async_refresh_catalog(hass))
 
         assert _issue_ids(hass) == []
 
@@ -1837,7 +1088,7 @@ class TestProfileUpdateFlow:
         (own_config_dir / CUSTOM_PROFILE_DIR / "plug.yaml").write_text(
             yaml.safe_dump(_doc(entity_name="New"))
         )
-        catalog = await async_refresh_catalog(hass, online=False)
+        catalog = await async_refresh_catalog(hass)
         current = next(
             c for c in catalog.by_id("acme/plug") if c.source == SOURCE_LOCAL
         )
@@ -1885,7 +1136,7 @@ class TestProfileUpdateFlow:
             f"| {first.title} | 1 | 1 |\n| {second.title} | 1 | 1 |"
         )
         # Nothing has been applied yet.
-        binding = ProfileBinding.from_entry(first)
+        binding = binding_of(first)
         assert binding is not None
         assert binding.hash != current.hash
 
@@ -1941,8 +1192,14 @@ class TestProfileUpdateFlow:
     async def test_confirming_rebinds_every_device_on_the_product(
         self, hass: HomeAssistant, own_config_dir: Path
     ) -> None:
-        """One confirmation, all devices, and the update repair goes."""
+        """One confirmation, all devices, old copy pruned, and the update repair goes."""
         first, second, current = await self._outdated(hass, own_config_dir)
+        old_binding = binding_of(first)
+        assert old_binding is not None
+        store = await async_get_store(hass)
+        old_stored = store.get("acme/plug", old_binding.hash)
+        assert old_stored is not None
+        _backdate(store, old_stored)
         async_sync_binding_issues(hass, await async_get_catalog(hass))
         flow = await self._flow(hass, "acme/plug", current.hash)
 
@@ -1950,9 +1207,11 @@ class TestProfileUpdateFlow:
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
         for entry in (first, second):
-            binding = ProfileBinding.from_entry(entry)
+            binding = binding_of(entry)
             assert binding is not None
             assert binding.hash == current.hash
+        assert store.get("acme/plug", old_binding.hash) is None
+        assert store.get("acme/plug", current.hash) is not None
         async_sync_binding_issues(hass, await async_get_catalog(hass))
         assert _issue_ids(hass) == []
 
@@ -1961,14 +1220,14 @@ class TestProfileUpdateFlow:
     ) -> None:
         """Home Assistant starts the flow with ``{"issue_id": ...}``: not a confirmation."""
         first, _second, current = await self._outdated(hass, own_config_dir)
-        before = ProfileBinding.from_entry(first)
+        before = binding_of(first)
         flow = await self._flow(hass, "acme/plug", current.hash)
 
         result = await flow.async_step_init({"issue_id": "profile_update_acme/plug"})
 
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == "confirm"
-        assert ProfileBinding.from_entry(first) == before
+        assert binding_of(first) == before
 
     async def test_confirming_leaves_devices_bound_from_another_source_alone(
         self, hass: HomeAssistant, own_config_dir: Path
@@ -1982,7 +1241,7 @@ class TestProfileUpdateFlow:
         result = await flow.async_step_confirm({})
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert ProfileBinding.from_entry(other) == other_binding
+        assert binding_of(other) == other_binding
 
     async def test_the_issue_s_source_picks_the_copy(
         self, hass: HomeAssistant, own_config_dir: Path
@@ -2013,22 +1272,6 @@ class TestProfileUpdateFlow:
         flow = await self._flow(hass, "acme/plug", "abc")
         result = await flow.async_step_init()
         assert result["reason"] == ABORT_GONE
-
-    async def test_a_listing_that_cannot_be_fetched_aborts(
-        self, hass: HomeAssistant, own_config_dir: Path
-    ) -> None:
-        """The repository went away between the issue and the fix."""
-        _first, _second, current = await self._outdated(hass, own_config_dir)
-        flow = await self._flow(hass, "acme/plug", current.hash)
-
-        with patch(
-            "custom_components.esp_weaver.repairs.async_fetch_content",
-            AsyncMock(side_effect=CatalogError("offline")),
-        ):
-            result = await flow.async_step_init()
-
-        assert result["type"] is FlowResultType.ABORT
-        assert result["reason"] == ABORT_FETCH_FAILED
 
     async def test_the_fix_flow_factory_copes_with_no_data(
         self, hass: HomeAssistant
@@ -2218,35 +1461,6 @@ def _filed(doc: dict[str, Any], path: str) -> ProductCandidate:
     return replace(_candidate(SOURCE_REPO, doc), location=path)
 
 
-def _serve_filed(
-    aioclient_mock: AiohttpClientMocker, files: dict[str, dict[str, Any]]
-) -> dict[str, ProductCandidate]:
-    """Have the repository serve these documents, each at its own path."""
-    filed = {path: _filed(doc, path) for path, doc in files.items()}
-    aioclient_mock.get(
-        REPO + "index.json",
-        text=json.dumps(
-            {
-                "version": 1,
-                "products": [
-                    {
-                        "vendor": c.vendor,
-                        "product": c.product,
-                        "product_label": c.label,
-                        "path": path,
-                        "hash": c.hash,
-                        "category": c.category,
-                    }
-                    for path, c in filed.items()
-                ],
-            }
-        ),
-    )
-    for path, doc in files.items():
-        aioclient_mock.get(REPO + path, text=yaml.safe_dump(doc))
-    return filed
-
-
 def _neo_entry(
     hass: HomeAssistant, node_id: str, binding: ProfileBinding
 ) -> MockConfigEntry:
@@ -2276,91 +1490,6 @@ class TestAProductFiledForEachSdk:
     @pytest.fixture(autouse=True)
     def _config_dir(self, own_config_dir: Path) -> None:
         """Write profiles somewhere this test owns."""
-
-    async def test_the_repository_copy_holds_each_file_by_its_path(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-        hass_storage: dict[str, Any],
-    ) -> None:
-        """Two records for one id; fetching one file leaves the other a listing."""
-        filed = _serve_filed(
-            aioclient_mock,
-            {
-                NEO_PATH: _doc(entity_name="Neo"),
-                CLASSIC_PATH: _doc(entity_name="Classic"),
-            },
-        )
-
-        catalog = await async_refresh_catalog(hass, online=True)
-
-        classic, neo = catalog.by_id("acme/plug")
-        assert (classic.location, classic.group) == (CLASSIC_PATH, "classic")
-        assert (neo.location, neo.group) == (NEO_PATH, NEO)
-        assert classic.hash == filed[CLASSIC_PATH].hash
-        assert neo.hash == filed[NEO_PATH].hash
-
-        await async_fetch_content(hass, neo)
-
-        records = hass_storage[MIRROR_STORAGE_KEY]["data"]["products"]
-        assert sorted(records) == [CLASSIC_PATH, NEO_PATH]
-        assert records[NEO_PATH]["content"] is not None
-        assert records[CLASSIC_PATH]["content"] is None
-
-    async def test_a_copy_written_per_product_id_is_read_by_path(
-        self,
-        hass: HomeAssistant,
-        aioclient_mock: AiohttpClientMocker,
-        repository: None,
-        hass_storage: dict[str, Any],
-    ) -> None:
-        """Version 0.0.2 kept one record per id; what it downloaded is kept.
-
-        The file has since moved into ``classic/``; its content still has the
-        promised hash, so it is not fetched again.
-        """
-        held = _candidate(SOURCE_REPO, _doc(entity_name="Classic"))
-        hass_storage[MIRROR_STORAGE_KEY] = {
-            "version": 1,
-            "minor_version": 1,
-            "key": MIRROR_STORAGE_KEY,
-            "data": {
-                "synced_at": "2026-01-01T00:00:00+00:00",
-                "products": {
-                    "acme/plug": {
-                        "vendor": "acme",
-                        "product": "plug",
-                        "product_label": "Acme Plug",
-                        "model": "T1",
-                        "path": "vendors/acme/plug.yaml",
-                        "url": REPO + "vendors/acme/plug.yaml",
-                        "hash": held.hash,
-                        "held_hash": held.hash,
-                        "content": held.content,
-                    }
-                },
-            },
-        }
-        mirror = await async_get_mirror(hass)
-        assert list(mirror._products) == ["vendors/acme/plug.yaml"]
-        _serve_filed(
-            aioclient_mock,
-            {
-                NEO_PATH: _doc(entity_name="Neo"),
-                CLASSIC_PATH: _doc(entity_name="Classic"),
-            },
-        )
-
-        catalog = await async_refresh_catalog(hass, online=True)
-
-        # The index, and nothing else.
-        assert aioclient_mock.call_count == 1
-        classic, neo = catalog.by_id("acme/plug")
-        assert classic.location == CLASSIC_PATH
-        assert classic.content == held.content
-        assert neo.content is None
-        assert sorted(mirror._products) == [CLASSIC_PATH, NEO_PATH]
 
     async def test_a_kept_copy_remembers_the_directory_it_was_bound_from(
         self, hass: HomeAssistant, hass_storage: dict[str, Any]
@@ -2539,7 +1668,7 @@ class TestAProductFiledForEachSdk:
             folder = own_config_dir / CUSTOM_PROFILE_DIR / "acme" / directory
             folder.mkdir(parents=True)
             (folder / "plug.yaml").write_text(yaml.safe_dump(_doc(entity_name=name)))
-        catalog = await async_refresh_catalog(hass, online=False)
+        catalog = await async_refresh_catalog(hass)
         async_sync_binding_issues(hass, catalog)
         issue_id = update_issue_id("acme/plug", SOURCE_LOCAL, NEO)
         assert _issue_ids(hass) == [issue_id]
@@ -2557,11 +1686,62 @@ class TestAProductFiledForEachSdk:
         result = await flow.async_step_confirm({})
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
-        rebound = ProfileBinding.from_entry(on_neo)
-        untouched = ProfileBinding.from_entry(on_classic)
+        rebound = binding_of(on_neo)
+        untouched = binding_of(on_classic)
         assert rebound is not None
         assert untouched is not None
         assert rebound.hash == current.hash
         assert untouched.hash == old.hash
         async_sync_binding_issues(hass, await async_get_catalog(hass))
         assert _issue_ids(hass) == []
+
+    async def test_repair_issue_and_confirm_form_use_localized_names(
+        self, hass: HomeAssistant, own_config_dir: Path
+    ) -> None:
+        """Under zh-Hans, the repair title and confirm form use Chinese labels."""
+        hass.config.language = "zh-Hans"
+        old_doc = {
+            **_doc(entity_name="Old"),
+            "vendor_labels": {"zh-Hans": "艾克米"},
+            "product_labels": {"zh-Hans": "智能插座"},
+        }
+        new_doc = {**old_doc, "devices": _doc(entity_name="New")["devices"]}
+        old = _candidate(doc=old_doc)
+        entry = _entry(hass, "n1")
+        await async_bind(hass, entry, old)
+        folder = own_config_dir / CUSTOM_PROFILE_DIR / "acme"
+        folder.mkdir(parents=True)
+        (folder / "plug.yaml").write_text(yaml.safe_dump(new_doc))
+        catalog = await async_refresh_catalog(hass)
+        async_sync_binding_issues(hass, catalog)
+
+        issue_id = update_issue_id("acme/plug", SOURCE_LOCAL)
+        issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+        assert issue is not None
+        assert issue.translation_placeholders is not None
+        assert issue.translation_placeholders["product_label"] == "智能插座"
+
+        flow = await async_create_fix_flow(hass, issue_id, issue.data)
+        assert isinstance(flow, ProfileUpdateFlow)
+        flow.hass = hass
+        shown = await flow.async_step_init()
+        assert shown["description_placeholders"] is not None
+        assert shown["description_placeholders"]["product"] == "艾克米 › 智能插座-T1"
+
+    async def test_concurrent_store_load_reads_disk_once(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Concurrent startup loads do not race or wipe in-memory records."""
+        store = ProfileStore(hass)
+        reads = 0
+
+        async def _slow_load() -> dict[str, Any] | None:
+            nonlocal reads
+            reads += 1
+            await asyncio.sleep(0)
+            return None
+
+        with patch.object(store._store, "async_load", side_effect=_slow_load):
+            await asyncio.gather(store.async_load(), store.async_load())
+
+        assert reads == 1

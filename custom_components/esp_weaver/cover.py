@@ -4,7 +4,7 @@
 
 """ESP-Weaver cover entity, driven entirely by device profiles."""
 
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.cover import (
     CoverDeviceClass,
@@ -18,8 +18,8 @@ from .entity import (
     POSITION_CLOSED,
     POSITION_OPEN,
     ESPWeaverPositionEntity,
+    binding_platform_setup,
 )
-from .helpers.discovery import binding_platform_setup
 
 # Writes are HTTP requests the ESP32 takes best one at a time.
 PARALLEL_UPDATES: Final = 1
@@ -34,6 +34,7 @@ class ESPWeaverCover(ESPWeaverPositionEntity, CoverEntity):
 
     _device_class_enum = CoverDeviceClass
 
+    @override
     def _configure(self) -> None:
         """Set up the cover."""
 
@@ -47,24 +48,29 @@ class ESPWeaverCover(ESPWeaverPositionEntity, CoverEntity):
         self._attr_supported_features = features
 
     @property
+    @override
     def current_cover_position(self) -> int | None:
         """Return how far open the cover is, from 0 closed to 100 open."""
         return self._position
 
     @property
+    @override
     def is_closed(self) -> bool | None:
         """Return True if fully closed, or None until the device has said."""
         position = self.current_cover_position
         return None if position is None else position == POSITION_CLOSED
 
+    @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover fully."""
         await self._apply({ATTR_POSITION: POSITION_OPEN})
 
+    @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover fully."""
         await self._apply({ATTR_POSITION: POSITION_CLOSED})
 
+    @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a given position."""
         position = kwargs.get(ATTR_POSITION)

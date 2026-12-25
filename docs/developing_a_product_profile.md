@@ -178,9 +178,10 @@ definitions, as follows:
 
 1. **Copy an existing definition.** For every device type the node reports,
    the file named after the type under
-   `custom_components/esp_weaver/device_profiles/espressif/classic/`
+   [`vendors/espressif/classic/`](https://github.com/espressif/esp-weaver-profiles/tree/main/vendors/espressif/classic)
+   in the profile repository
    (for example `lightbulb.yaml` or `switch.yaml`) holds the block for it - under
-   `espressif/neo/` (same file names) for ESP RainMaker Neo
+   `vendors/espressif/neo/` (same file names) for ESP RainMaker Neo
    firmware, which reports some parameters differently; copy its
    whole `- type: ...` block under `devices:` in the file, one block per
    type. Where a type has no file of its own, start from the closest

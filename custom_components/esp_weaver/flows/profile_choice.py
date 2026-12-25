@@ -10,19 +10,17 @@ from collections.abc import Iterable
 import logging
 from typing import Any
 
+import probatio
+
 from homeassistant.config_entries import ConfigEntryBaseFlow, ConfigFlowResult
 from homeassistant.helpers import selector
-import voluptuous as vol
 
 from ..helpers.translations import async_common_message, async_common_messages
 from ..profiles import (
     SOURCE_ORDER,
-    SOURCE_REPO,
-    CatalogError,
     ProductCandidate,
     ProductLine,
     ProfileCatalog,
-    async_fetch_content,
     async_refresh_catalog,
     async_registry_for_candidate,
     async_sync_binding_issues,
@@ -35,29 +33,22 @@ from ..profiles import (
 from .const import (
     ABORT_NODE_UNREAD,
     ABORT_SUMMARY_FAILED,
-    ERROR_PROFILE_FETCH_FAILED,
     ERROR_PROFILE_UNKNOWN,
     ERROR_VENDOR_UNKNOWN,
     FIELD_PROFILE,
     FIELD_VENDOR,
     MESSAGE_MISMATCH_PREFIX,
-    MESSAGE_REPOSITORY_FOLLOWING,
-    MESSAGE_REPOSITORY_FOLLOWING_UNREAD,
-    MESSAGE_REPOSITORY_OFFLINE,
     MESSAGE_SOURCE_PREFIX,
-    MESSAGE_SOURCE_REPO_FOLLOWING,
     NOTHING,
     PLACEHOLDER_CURRENT,
     PLACEHOLDER_PRODUCT,
     PLACEHOLDER_PRODUCT_COUNT,
     PLACEHOLDER_REASON,
     PLACEHOLDER_REPORTED_MODEL,
-    PLACEHOLDER_REPOSITORY,
     PLACEHOLDER_RESULT,
     PLACEHOLDER_VENDOR,
     PLACEHOLDER_VENDOR_COUNT,
     STEP_DEVICE_MISMATCH,
-    STEP_PROFILE_VENDOR,
 )
 from .schemas import NAV_ACTION_FIELD
 
@@ -109,9 +100,9 @@ def _profile_labels(
 
     A line is the product as the user reads it, "Lightbulb-A10", whatever SDKs
     it has a file for. A product held in more than one version has each line
-    marked with where it is from ("[built-in]", "[repository]", "[your
-    folder]", "[cached]"); lines that would still read the same also get the
-    file name or the copy's hash.
+    marked with where it is from ("[built-in]", "[custom file]", "[saved]");
+    lines that would still read the same also get the file name or the copy's
+    hash.
     """
     places = Counter(line.head.id for line in lines)
     labels = {
@@ -142,8 +133,9 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
     Only what happens on confirmation differs.
     """
 
-    def _init_profile_choice(self) -> None:
+    def __init__(self) -> None:
         """Start with nothing chosen and nothing known about the node."""
+        super().__init__()
         self._catalog: ProfileCatalog | None = None
         # The node's object model and current values, from whichever path
         # reached the node. Empty when it could not be read.
@@ -172,55 +164,14 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         return await async_common_message(self.hass, key, **placeholders)
 
     async def _async_source_names(self) -> dict[str, str]:
-        """Return how each candidate source is named in the list.
-
-        The repository is named by the pull request while one is followed,
-        since that is what its author is looking for in the list.
-        """
-        assert self._catalog is not None
+        """Return how each candidate source is named in the list."""
         keys = {f"{MESSAGE_SOURCE_PREFIX}{source}": source for source in SOURCE_ORDER}
         named = await async_common_messages(self.hass, *keys)
-        names = {source: named[key] for key, source in keys.items()}
-        if self._catalog.repository_source:
-            names[SOURCE_REPO] = await self._async_message(
-                MESSAGE_SOURCE_REPO_FOLLOWING, source=self._catalog.repository_source
-            )
-        return names
+        return {source: named[key] for key, source in keys.items()}
 
     def _product_title(self, candidate: ProductCandidate) -> str:
         """Return a product title in Home Assistant's configured language."""
         return candidate.localized_title(self.hass.config.language)
-
-    async def _async_repository_notice(self) -> str:
-        """Return what to say about the repository copy, or nothing.
-
-        A line when the copy follows a pull request rather than the
-        published index, and a line when it could not be refreshed.
-        """
-        assert self._catalog is not None
-        catalog = self._catalog
-        lines: list[str] = []
-        if catalog.repository_source:
-            if catalog.repository_commit:
-                lines.append(
-                    await self._async_message(
-                        MESSAGE_REPOSITORY_FOLLOWING,
-                        source=catalog.repository_source,
-                        commit=catalog.repository_commit[:7],
-                    )
-                )
-            else:
-                lines.append(
-                    await self._async_message(
-                        MESSAGE_REPOSITORY_FOLLOWING_UNREAD,
-                        source=catalog.repository_source,
-                    )
-                )
-        if catalog.index_error:
-            lines.append(await self._async_message(MESSAGE_REPOSITORY_OFFLINE))
-        # The paragraph break belongs here, not in the string: translation
-        # strings may not start or end with whitespace.
-        return "".join(f"\n\n{line}" for line in lines)
 
     async def _async_show_vendor_select(
         self,
@@ -234,11 +185,9 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         """Show the vendors that have products, nothing preselected.
 
         The catalog is read afresh here, since the user may have just dropped a
-        file in. The repository index is refreshed once per flow, the first
-        time this form shows; coming back later rereads the disk only. A
-        repository product's file is downloaded when it is picked.
-        The bindings are checked against what was read, so a newer profile
-        found on the way in raises its repair even if the flow is abandoned.
+        file in. The bindings are checked against what was read, so a newer
+        profile found on the way in raises its repair even if the flow is
+        abandoned.
 
         Args:
             step_id: Which form to show; the options flow has its own.
@@ -247,9 +196,7 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
             result: Confirmation of a file imported the step before.
             back: Whether there is a step before, to offer going back to.
         """
-        self._catalog = await async_refresh_catalog(
-            self.hass, online=self._catalog is None
-        )
+        self._catalog = await async_refresh_catalog(self.hass)
         async_sync_binding_issues(self.hass, self._catalog)
         self._vendor = None
         # Once the node's SDK is known (rebinding an entry), a vendor with no
@@ -267,11 +214,6 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         labels = _vendor_labels(vendors, vendor_names)
         self._vendor_by_label = {label: vendor for vendor, label in labels.items()}
         options = _options_shown_as_labels(list(labels.values()))
-        repository = await self._async_repository_notice()
-        # This step has no fixed sentence before the notice. An imported-file
-        # confirmation already ends with its own paragraph break.
-        if step_id == STEP_PROFILE_VENDOR:
-            repository = repository.lstrip("\n")
         vendor_field = selector.SelectSelector(
             selector.SelectSelectorConfig(
                 options=options,
@@ -282,10 +224,10 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
 
         return self.async_show_form(
             step_id=step_id,
-            data_schema=vol.Schema(
-                {vol.Optional(FIELD_VENDOR): vendor_field, **NAV_ACTION_FIELD}
+            data_schema=probatio.Schema(
+                {probatio.Optional(FIELD_VENDOR): vendor_field, **NAV_ACTION_FIELD}
                 if back
-                else {vol.Required(FIELD_VENDOR): vendor_field}
+                else {probatio.Required(FIELD_VENDOR): vendor_field}
             ),
             errors=errors or {},
             description_placeholders={
@@ -293,7 +235,6 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
                 # Keep placeholders used by earlier translations so a
                 # frontend translation cache cannot break during an upgrade.
                 PLACEHOLDER_PRODUCT_COUNT: str(len(self._catalog.lines(sdk=self._sdk))),
-                PLACEHOLDER_REPOSITORY: repository,
                 PLACEHOLDER_CURRENT: markdown_literal(current or NOTHING),
                 PLACEHOLDER_RESULT: result,
             },
@@ -342,14 +283,13 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         )
         self._profile_by_label = {label: key for key, label in labels.items()}
         options = _options_shown_as_labels([labels[line.key] for line in lines])
-        repository = await self._async_repository_notice()
 
         # The vendor list is always the step before, in both flows.
         return self.async_show_form(
             step_id=step_id,
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Optional(FIELD_PROFILE): selector.SelectSelector(
+                    probatio.Optional(FIELD_PROFILE): selector.SelectSelector(
                         selector.SelectSelectorConfig(
                             options=options,
                             mode=selector.SelectSelectorMode.DROPDOWN,
@@ -366,19 +306,14 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
             description_placeholders={
                 PLACEHOLDER_VENDOR: vendor_name,
                 PLACEHOLDER_PRODUCT_COUNT: str(len(lines)),
-                # Kept for compatibility with translations cached before the
-                # repository notice was removed from this page.
-                PLACEHOLDER_REPOSITORY: repository,
                 PLACEHOLDER_CURRENT: markdown_literal(current or NOTHING),
             },
         )
 
     async def _async_choose_profile(self, candidate_key: str | None) -> str | None:
-        """Take the user's choice and fetch its content; return any form error.
+        """Take the user's choice; return any form error.
 
         The form posts the line shown; a candidate key is accepted as well.
-        Every edition on the line is fetched, since the node's SDK may not be
-        known yet.
         """
         assert self._catalog is not None
         candidate_key = self._profile_by_label.get(candidate_key or "", candidate_key)
@@ -386,15 +321,7 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         if line is None:
             return ERROR_PROFILE_UNKNOWN
 
-        fetched: list[ProductCandidate] = []
-        for edition in line.editions:
-            try:
-                fetched.append(await async_fetch_content(self.hass, edition))
-            except CatalogError as err:
-                _LOGGER.warning("Profile %s could not be fetched: %s", edition.id, err)
-                return ERROR_PROFILE_FETCH_FAILED
-
-        self._line = ProductLine(tuple(fetched))
+        self._line = line
         self._settle_edition()
         return None
 
@@ -422,7 +349,7 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
             preview = build_preview(
                 registry, self._node_id, self._node_config, self._node_params
             )
-        except (AttributeError, KeyError, TypeError, ValueError):
+        except AttributeError, KeyError, TypeError, ValueError:
             # Worth a traceback, but not worth failing the setup over: a
             # rehearsal that raises is refused rather than bound blindly.
             _LOGGER.exception(
@@ -435,9 +362,8 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
     def _misfit(self) -> str | None:
         """Return why the node read is not the chosen product's, or None.
 
-        The check that counts: the mDNS record was only a headline, and a
-        cloud device gave none. The SDK is judged first; the model only when
-        the device advertised one.
+        The check that counts: the mDNS record was only a headline. The SDK
+        is judged first; the model only when the device advertised one.
         """
         assert self._chosen is not None
         if (reason := sdk_misfit(self._chosen, self._sdk)) is not None:
@@ -455,7 +381,7 @@ class ProfileChoiceMixin(ConfigEntryBaseFlow):
         chosen = self._chosen
         return self.async_show_form(
             step_id=STEP_DEVICE_MISMATCH,
-            data_schema=vol.Schema({}),
+            data_schema=probatio.Schema({}),
             description_placeholders={
                 PLACEHOLDER_PRODUCT: markdown_literal(
                     self._product_title(chosen) if chosen else NOTHING

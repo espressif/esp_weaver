@@ -7,16 +7,17 @@
 from typing import Any
 from unittest.mock import MagicMock
 
-from homeassistant.components.light import ColorMode, LightEntityFeature
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from aioespweaver import WriteOutcome
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
 import pytest
 
 from custom_components.esp_weaver.helpers.signals import signal_binding_discovered
 from custom_components.esp_weaver.light import ESPWeaverLight, async_setup_entry
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
+from homeassistant.components.light import ColorMode, LightEntityFeature
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from tests.conftest import (
     TEST_DEVICE_NAME,
     TEST_NODE_ID,
@@ -411,6 +412,41 @@ class TestLightWrites:
         coordinator.api.set_params.assert_awaited_once_with(
             TEST_NODE_ID, {DEVICE: {POWER: True, CCT: 4000, LIGHT_MODE: 2}}
         )
+
+    async def test_last_successful_colour_mode_is_remembered_when_unreported(
+        self, hass: HomeAssistant, coordinator: MagicMock
+    ) -> None:
+        """Without a mode parameter, the light reports the mode last written."""
+        binding = _binding(
+            {"state": _state(), **_color(), "color_temp_kelvin": _color_temp()}
+        )
+        entity = _light(
+            coordinator,
+            binding,
+            report={POWER: True, HUE: 120, SATURATION: 50, CCT: 4000},
+            hass=hass,
+        )
+
+        initial_mode = entity.color_mode
+        assert initial_mode == ColorMode.HS
+
+        await entity.async_turn_on(color_temp_kelvin=3500)
+        cct_mode = entity.color_mode
+        assert cct_mode == ColorMode.COLOR_TEMP
+        assert entity.color_temp_kelvin == 3500
+
+        # A failed write must not overwrite the remembered mode.
+        coordinator.api.set_params.return_value = WriteOutcome.REFUSED
+        with pytest.raises(HomeAssistantError):
+            await entity.async_turn_on(hs_color=(240.0, 100.0))
+        failed_mode = entity.color_mode
+        assert failed_mode == ColorMode.COLOR_TEMP
+
+        coordinator.api.set_params.return_value = WriteOutcome.ACCEPTED
+        await entity.async_turn_on(hs_color=(240.0, 100.0))
+        hs_mode = entity.color_mode
+        assert hs_mode == ColorMode.HS
+        assert entity.hs_color == (240.0, 100.0)
 
     async def test_values_are_clamped_to_the_reported_bounds(
         self, hass: HomeAssistant, coordinator: MagicMock

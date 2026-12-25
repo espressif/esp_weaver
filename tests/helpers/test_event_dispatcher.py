@@ -6,14 +6,10 @@
 
 from typing import Any
 
+from custom_components.esp_weaver.helpers.host import fire_property_events
+from custom_components.esp_weaver.helpers.signals import signal_params_update
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-
-from custom_components.esp_weaver.helpers.event_dispatcher import (
-    create_event_dispatcher,
-    fire_property_events,
-)
-from custom_components.esp_weaver.helpers.signals import signal_params_update
 from tests.conftest import TEST_NODE_ID
 
 
@@ -22,33 +18,6 @@ def _listen(hass: HomeAssistant, node_id: str) -> list[dict[str, Any]]:
     reports: list[dict[str, Any]] = []
     async_dispatcher_connect(hass, signal_params_update(node_id), reports.append)
     return reports
-
-
-class TestCreateEventDispatcher:
-    """Test create_event_dispatcher function."""
-
-    async def test_creates_callable(
-        self,
-        hass: HomeAssistant,
-    ) -> None:
-        """Test that it creates a callable."""
-        dispatcher = create_event_dispatcher(hass)
-
-        assert callable(dispatcher)
-
-    async def test_dispatcher_can_be_called(
-        self,
-        hass: HomeAssistant,
-    ) -> None:
-        """Test that dispatcher can be called and delivers the report."""
-        dispatcher = create_event_dispatcher(hass)
-        reports = _listen(hass, TEST_NODE_ID)
-
-        params = {"Light": {"Power": True}}
-        dispatcher(TEST_NODE_ID, params)
-        await hass.async_block_till_done()
-
-        assert reports == [params]
 
 
 class TestRawParamsDispatch:

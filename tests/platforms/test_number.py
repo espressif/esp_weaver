@@ -9,6 +9,15 @@ import contextlib
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aioespweaver.exceptions import DeviceConnectionError
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding, ThresholdRole
+from aioespweaver.profiles.schema import AttributeSpec
+import pytest
+
+from custom_components.esp_weaver.const import DOMAIN
+from custom_components.esp_weaver.helpers.signals import signal_binding_discovered
+from custom_components.esp_weaver.helpers.thresholds import as_float
+from custom_components.esp_weaver.number import ESPWeaverNumber, async_setup_entry
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberDeviceClass,
@@ -20,17 +29,6 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
-import pytest
-
-from custom_components.esp_weaver.helpers.signals import signal_binding_discovered
-from custom_components.esp_weaver.identity import DOMAIN
-from custom_components.esp_weaver.number import ESPWeaverNumber, async_setup_entry
-from custom_components.esp_weaver.profiles.binding import (
-    EntityBinding,
-    ParamBinding,
-    ThresholdRole,
-)
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
 from tests.conftest import (
     TEST_DEVICE_NAME,
     TEST_NODE_ID,
@@ -190,13 +188,20 @@ class TestNumberReads:
         assert entity.native_value == 5.0
         state_writes(entity).assert_called_once()
 
+    @pytest.mark.parametrize(
+        "bad_value",
+        ["warm", True, False, float("nan"), float("inf"), float("-inf"), "NaN"],
+    )
     def test_a_non_numeric_report_is_refused(
-        self, coordinator: MagicMock, caplog: pytest.LogCaptureFixture
+        self,
+        coordinator: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+        bad_value: Any,
     ) -> None:
-        """Bad firmware data is logged rather than crashing the entity."""
+        """Bad firmware data is logged rather than crashing or polluting state."""
         entity = _number(coordinator)
 
-        entity._handle_params_update({DEVICE: {TEMP_MIN_PARAM: "warm"}})
+        entity._handle_params_update({DEVICE: {TEMP_MIN_PARAM: bad_value}})
 
         assert entity.native_value is None
         assert "non-numeric" in caplog.text
@@ -237,12 +242,17 @@ class TestNumberWrites:
         previous value, because a report may have arrived since.
         """
         entity = _number(coordinator, report={TEMP_MIN_PARAM: 5.0}, hass=hass)
-        coordinator.api.set_params = AsyncMock(side_effect=TimeoutError)
+        writes = record_state_writes(entity)
+        coordinator.api.set_params = AsyncMock(
+            side_effect=DeviceConnectionError("timed out")
+        )
 
         with pytest.raises(HomeAssistantError) as err:
             await entity.async_set_native_value(10.0)
         assert err.value.translation_key == "write_failed"
 
+        assert entity.native_value == 5.0
+        writes.assert_not_called()
         coordinator.async_refresh.assert_awaited_once()
 
     async def test_a_read_only_parameter_refuses_the_write(
@@ -566,3 +576,8 @@ class TestNumberDiscovery:
             await hass.async_block_till_done()
 
         assert len(added) == 1
+
+    @pytest.mark.parametrize("raw", ["nan", "inf", "-inf", float("nan"), float("inf")])
+    def test_as_float_ignores_non_finite_values(self, raw: Any) -> None:
+        """NaN and infinity are rejected rather than breaking threshold comparisons."""
+        assert as_float(raw) is None

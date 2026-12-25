@@ -7,8 +7,7 @@
 import logging
 from typing import Any
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
-from homeassistant.const import EntityCategory
+from aioespweaver.profiles.binding import EntityBinding
 import pytest
 
 from custom_components.esp_weaver.helpers.binding_types import (
@@ -16,7 +15,8 @@ from custom_components.esp_weaver.helpers.binding_types import (
     enum_member,
     state_class_of,
 )
-from custom_components.esp_weaver.profiles.binding import EntityBinding
+from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.const import EntityCategory
 from tests.conftest import TEST_NODE_ID
 
 

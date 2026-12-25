@@ -4,80 +4,43 @@
 
 """Fixtures for ESP-Weaver integration tests."""
 
-# The pytest plugin for Home Assistant moved: releases through 2026.10 ship
-# ``pytest-homeassistant-custom-component``; from 2026.11 the same fixtures live
-# in ``pytest-homeassistant``. Keep both import names working so the suite runs
-# against either package.
-import importlib
-import sys
-
-try:
-    import pytest_homeassistant as _ph
-
-    sys.modules.setdefault("pytest_homeassistant_custom_component", _ph)
-    for _sub in (
-        "common",
-        "typing",
-        "plugins",
-        "syrupy",
-        "test_util",
-        "test_util.aiohttp",
-    ):
-        sys.modules.setdefault(
-            f"pytest_homeassistant_custom_component.{_sub}",
-            importlib.import_module(f"pytest_homeassistant.{_sub}"),
-        )
-except ImportError:
-    pass
-
 from collections.abc import Generator, Iterable
 from contextlib import suppress
-import json
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import Entity
+from aioespweaver.client.device_api import ESPWeaverApi
+from aioespweaver.managers.device_registry import DeviceInfo
+from aioespweaver.managers.property_manager import WriteOutcome
+from aioespweaver.once import forget_said
+from aioespweaver.profiles.loader import load_service_layer
+from aioespweaver.profiles.product import GROUP_CLASSIC, SOURCE_BUILTIN
+from aioespweaver.profiles.registry import ProfileRegistry
+from aioespweaver.profiles.schema import parse_profile_document, profile_blocks
 import pytest
 
 from custom_components.esp_weaver.const import (
-    CONF_CONNECTION_MODE,
     CONF_CUSTOM_POP,
     CONF_NODE_ID,
     CONF_SECURITY_VERSION,
+    DOMAIN,
 )
-from custom_components.esp_weaver.helpers.once import forget_said
-from custom_components.esp_weaver.identity import DOMAIN
-from custom_components.esp_weaver.iot.managers.device_registry import DeviceInfo
-from custom_components.esp_weaver.iot.managers.property_manager import WriteOutcome
-from custom_components.esp_weaver.iot.specs.keys import CONNECTION_MODE_LOCAL
 from custom_components.esp_weaver.profiles import (
     DeviceIdentity,
     ProductCandidate,
     ProfileBinding,
     catalog as profile_catalog,
     loader as profile_loader,
-    mirror as profile_mirror,
     options_with_binding,
 )
 from custom_components.esp_weaver.profiles.loader import CUSTOM_PROFILE_DIR
-from custom_components.esp_weaver.profiles.product import GROUP_CLASSIC, SOURCE_BUILTIN
-from custom_components.esp_weaver.profiles.registry import ProfileRegistry
-from custom_components.esp_weaver.profiles.schema import (
-    parse_profile_document,
-    profile_blocks,
-)
-from custom_components.esp_weaver.profiles.store import async_get_store
-
-
-# Enable custom integrations for pytest-homeassistant-custom-component
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
-    """Enable custom integrations for all tests."""
-    return
+from custom_components.esp_weaver.profiles.selection import async_get_store
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import Entity
 
 
 @pytest.fixture(autouse=True)
@@ -147,9 +110,7 @@ def shipped_registry(group: str = GROUP_CLASSIC) -> ProfileRegistry:
     block, so tests of the shipped mappings resolve against this. Blocking.
     """
     products, _ = _SCAN_BUILTIN(SOURCE_BUILTIN)
-    registry = ProfileRegistry.for_product(
-        "shipped", [], [], profile_loader.load_service_layer()
-    )
+    registry = ProfileRegistry.for_product("shipped", [], [], load_service_layer())
     for candidate in products:
         if candidate.vendor != profile_loader.BUILTIN_VENDOR:
             continue
@@ -162,66 +123,30 @@ def shipped_registry(group: str = GROUP_CLASSIC) -> ProfileRegistry:
 
 
 def _scan_shipped_only(source: str) -> tuple[list, list]:
-    """Read the integration directory, keeping only what the repository ships.
+    """Read ``esp-weaver-profiles``, keeping only Espressif's reference products.
 
     The test node's product is added to what is read, as if shipped.
     """
     products, problems = _SCAN_BUILTIN(source)
     shipped = [p for p in products if p.vendor == profile_loader.BUILTIN_VENDOR]
-    return (
-        [*shipped, _node_product(shipped, source)],
-        [p for p in problems if p.kind != profile_loader.PROBLEM_MISPLACED],
-    )
+    return [*shipped, _node_product(shipped, source)], problems
 
 
 @pytest.fixture(autouse=True)
 def only_shipped_profiles(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Offer the products the repository ships, and nothing else.
+    """Offer Espressif's reference products (plus the test node), and nothing else.
 
-    A stray file in the integration's directory would otherwise change every
-    list and add a config flow step.
+    Other vendors added to ``esp-weaver-profiles`` in future releases would
+    otherwise change vendor-count assertions across the suite.
     """
     monkeypatch.setattr(profile_catalog, "scan_builtin", _scan_shipped_only)
 
 
-@pytest.fixture(autouse=True)
-def repository_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Have the profile repository be offline, unless a test says otherwise.
-
-    The repository copy is refreshed when a device is added and when profiles
-    are reloaded. Tests have no network, and what the repository would list is
-    the business of the tests about the repository, which patch this back.
-    """
-
-    async def _offline(hass: HomeAssistant) -> tuple[list, str]:
-        return [], "offline in tests"
-
-    monkeypatch.setattr(profile_mirror, "async_fetch_index", _offline)
-
-
 @pytest.fixture
-def repository_source_offered() -> Generator[None]:
-    """Offer the first step's pull request field, as the flow does once it is on.
-
-    Shipped off, so the tests about following a pull request ask for it;
-    every other test runs the flow as the user gets it.
-    """
-    with patch(
-        "custom_components.esp_weaver.flows.flow.REPOSITORY_SOURCE_FIELD_ENABLED",
-        True,
-    ):
-        yield
-
-
-@pytest.fixture
-def stray_profiles_load(
+def real_builtin_profiles(
     only_shipped_profiles: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Read the integration directory for real, for the tests about that.
-
-    Each of them points PROFILE_DIR at a directory it created, so what the
-    developer left in the real one still does not reach the assertions.
-    """
+    """Read ``PROFILE_DIR`` without filtering, for tests that populate a temp dir."""
     monkeypatch.setattr(profile_catalog, "scan_builtin", _SCAN_BUILTIN)
 
 
@@ -284,12 +209,6 @@ def own_config_dir(
     return tmp_path
 
 
-@pytest.fixture
-def socket_enabled(socket_enabled: None) -> None:
-    """Enable real sockets, re-exporting ``socket_enabled`` from the HA test plugin."""
-    return
-
-
 # Test constants
 TEST_NODE_ID = "test_node_123"
 TEST_HOST = "192.168.1.100"
@@ -305,7 +224,6 @@ def mock_config_entry_data() -> dict[str, Any]:
         CONF_HOST: TEST_HOST,
         CONF_PORT: TEST_PORT,
         CONF_NODE_ID: TEST_NODE_ID,
-        CONF_CONNECTION_MODE: CONNECTION_MODE_LOCAL,
         CONF_SECURITY_VERSION: 0,
     }
 
@@ -317,7 +235,6 @@ def mock_config_entry_data_with_pop() -> dict[str, Any]:
         CONF_HOST: TEST_HOST,
         CONF_PORT: TEST_PORT,
         CONF_NODE_ID: TEST_NODE_ID,
-        CONF_CONNECTION_MODE: CONNECTION_MODE_LOCAL,
         CONF_SECURITY_VERSION: 1,
         CONF_CUSTOM_POP: TEST_POP,
     }
@@ -326,9 +243,7 @@ def mock_config_entry_data_with_pop() -> dict[str, Any]:
 @pytest.fixture
 def mock_esp_api() -> Generator[MagicMock]:
     """Create a mock ESP HA API."""
-    with patch(
-        "custom_components.esp_weaver.iot.client.device_api.ESPWeaverApi"
-    ) as mock_api_class:
+    with patch("aioespweaver.client.device_api.ESPWeaverApi") as mock_api_class:
         mock_api = MagicMock()
         # What the registry holds about the node, as the coordinator reads
         # it back when reconnecting.
@@ -340,12 +255,12 @@ def mock_esp_api() -> Generator[MagicMock]:
         mock_api.cleanup = AsyncMock()
         mock_api.register_device = AsyncMock(return_value=True)
         mock_api.unregister_device = AsyncMock()
-        mock_api.set_connection_mode = MagicMock()
+        # The library's own opening sequence, run over the calls mocked here.
+        mock_api.open_node = partial(ESPWeaverApi.open_node, mock_api)
+        mock_api._connect_and_read = partial(ESPWeaverApi._connect_and_read, mock_api)
+        mock_api.find_node = AsyncMock(return_value=None)
         mock_api.is_device_available_async = AsyncMock(return_value=True)
-        mock_api.is_discovery_completed = MagicMock(return_value=False)
-        mock_api.mark_discovery_completed = MagicMock()
-        mock_api.is_cloud_device = MagicMock(return_value=False)
-        mock_api.is_mdns_available = AsyncMock(return_value=True)
+        mock_api.reconnect = AsyncMock(return_value=True)
         mock_api.parse_and_discover_entities = AsyncMock()
         mock_api.publish_params = AsyncMock()
         mock_api.get_firmware_version = MagicMock(return_value=None)
@@ -357,31 +272,6 @@ def mock_esp_api() -> Generator[MagicMock]:
         mock_api.read_properties = AsyncMock(return_value=[])
         mock_api_class.return_value = mock_api
         yield mock_api
-
-
-@pytest.fixture
-def mock_discovered_devices() -> list[dict[str, Any]]:
-    """Return mock discovered devices.
-
-    Both advertise what they are, as current firmware does, so that a flow
-    which chose the lightbulb product before looking lists them.
-    """
-    return [
-        {
-            "ip": TEST_HOST,
-            CONF_NODE_ID: TEST_NODE_ID,
-            CONF_PORT: TEST_PORT,
-            "device_name": TEST_DEVICE_NAME,
-            "model": "led_light",
-        },
-        {
-            "ip": "192.168.1.101",
-            CONF_NODE_ID: "test_node_456",
-            CONF_PORT: 8080,
-            "device_name": "ESP Device 2",
-            "model": "led_light",
-        },
-    ]
 
 
 @pytest.fixture
@@ -434,84 +324,12 @@ def coordinator(mock_esp_api: MagicMock) -> MagicMock:
 
 
 @pytest.fixture
-def mock_event_dispatcher() -> Generator[MagicMock]:
+def mock_event_dispatcher() -> MagicMock:
     """Create a mock event dispatcher."""
-    with patch(
-        "custom_components.esp_weaver.helpers.event_dispatcher.create_event_dispatcher"
-    ) as mock_dispatcher_func:
-        mock_dispatcher = MagicMock()
-        mock_dispatcher.fire = MagicMock()
-        mock_dispatcher.async_fire = AsyncMock()
-        mock_dispatcher_func.return_value = mock_dispatcher
-        yield mock_dispatcher
-
-
-# Property response fixtures
-@pytest.fixture
-def mock_device_properties() -> list[dict[str, Any]]:
-    """Return mock device property responses."""
-    config_data = {
-        "node_id": TEST_NODE_ID,
-        "config_version": "1.0",
-        "info": {
-            "name": TEST_DEVICE_NAME,
-            "fw_version": "1.0.0",
-            "type": "ESP32",
-        },
-        "devices": [
-            {
-                "name": "Light",
-                "type": "esp.device.lightbulb",
-                "primary": "power",
-                "params": [
-                    {"name": "power", "type": "esp.param.power", "data_type": "bool"},
-                    {
-                        "name": "brightness",
-                        "type": "esp.param.brightness",
-                        "data_type": "int",
-                        "bounds": {"min": 0, "max": 100},
-                    },
-                ],
-            },
-            {
-                "name": "Temperature Sensor",
-                "type": "esp.device.temperature-sensor",
-                "primary": "temperature",
-                "params": [
-                    {
-                        "name": "temperature",
-                        "type": "esp.param.temperature",
-                        "data_type": "float",
-                    },
-                ],
-            },
-        ],
-    }
-
-    params_data = {
-        "Light": {
-            "power": True,
-            "brightness": 80,
-        },
-        "Temperature Sensor": {
-            "temperature": 25.5,
-        },
-    }
-
-    return [
-        {
-            "name": "config",
-            "type": 1,
-            "flags": 0,
-            "value": json.dumps(config_data).encode(),
-        },
-        {
-            "name": "params",
-            "type": 1,
-            "flags": 0,
-            "value": json.dumps(params_data).encode(),
-        },
-    ]
+    mock_dispatcher = MagicMock()
+    mock_dispatcher.fire = MagicMock()
+    mock_dispatcher.async_fire = AsyncMock()
+    return mock_dispatcher
 
 
 # Common mock fixtures for test classes
@@ -530,12 +348,6 @@ def mock_hass() -> MagicMock:
 
 
 @pytest.fixture
-def mock_registry() -> MagicMock:
-    """Create mock device registry."""
-    return MagicMock()
-
-
-@pytest.fixture
 def mock_device_entry() -> MagicMock:
     """Create a mock device entry for diagnostics tests."""
     device_entry = MagicMock()
@@ -550,10 +362,14 @@ def mock_device_entry() -> MagicMock:
 
 # Test helper functions
 class AddedEntities(list[Any]):
-    """An ``AddEntitiesCallback`` that keeps the entities a platform adds."""
+    """An ``AddConfigEntryEntitiesCallback`` that keeps the entities a platform adds."""
 
     def __call__(
-        self, new_entities: Iterable[Entity], update_before_add: bool = False
+        self,
+        new_entities: Iterable[Entity],
+        update_before_add: bool = False,
+        *,
+        config_subentry_id: str | None = None,
     ) -> None:
         """Record the entities; there is no platform to add them to."""
         self.extend(new_entities)
@@ -566,7 +382,7 @@ def record_state_writes(entity: Entity) -> MagicMock:
     mock stands in for one and lets a test count the writes.
     """
     write = MagicMock()
-    entity.async_write_ha_state = write  # type: ignore[method-assign]
+    entity.async_write_ha_state = write  # type: ignore[method-assign, misc]
     return write
 
 
@@ -589,7 +405,6 @@ def create_mock_config_entry(
             CONF_HOST: TEST_HOST,
             CONF_PORT: TEST_PORT,
             CONF_NODE_ID: TEST_NODE_ID,
-            CONF_CONNECTION_MODE: CONNECTION_MODE_LOCAL,
             CONF_SECURITY_VERSION: 0,
         }
 

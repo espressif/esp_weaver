@@ -5,7 +5,7 @@
 """ESP-Weaver binary sensor entity, driven entirely by device profiles."""
 
 import logging
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -13,8 +13,7 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import Platform
 
-from .entity import ESPWeaverOnOffEntity
-from .helpers.discovery import binding_platform_setup
+from .entity import ESPWeaverOnOffEntity, binding_platform_setup
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,6 +35,7 @@ class ESPWeaverBinarySensor(ESPWeaverOnOffEntity, BinarySensorEntity):
     _device_class_enum = BinarySensorDeviceClass
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the sensor's wiring plus whatever else the profile records.
 
@@ -47,6 +47,7 @@ class ESPWeaverBinarySensor(ESPWeaverOnOffEntity, BinarySensorEntity):
         attrs.update(self._extra)
         return attrs
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Adopt the state and the device class from a report."""
         changed = self._adopt_on_off(reported)
@@ -58,7 +59,7 @@ class ESPWeaverBinarySensor(ESPWeaverOnOffEntity, BinarySensorEntity):
         if DEVICE_CLASS_ATTRIBUTE not in self._binding.attributes:
             return False
 
-        value = self._read(DEVICE_CLASS_ATTRIBUTE, reported)
+        value = self._binding.read(DEVICE_CLASS_ATTRIBUTE, reported)
         if not isinstance(value, str) or not value:
             return False
 

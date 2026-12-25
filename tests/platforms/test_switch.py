@@ -7,20 +7,21 @@
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from aioespweaver.exceptions import DeviceConnectionError
+from aioespweaver.managers.property_manager import WriteOutcome
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
 import pytest
 
 from custom_components.esp_weaver.helpers.signals import (
     signal_binding_discovered,
     signal_params_update,
 )
-from custom_components.esp_weaver.iot.managers.property_manager import WriteOutcome
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
 from custom_components.esp_weaver.switch import ESPWeaverSwitch, async_setup_entry
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from tests.conftest import (
     TEST_DEVICE_NAME,
     TEST_NODE_ID,
@@ -106,17 +107,6 @@ class TestSwitchFromBinding:
 
         assert entity.entity_category == EntityCategory.CONFIG
 
-    def test_ignores_an_unknown_entity_category(
-        self, coordinator: MagicMock, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """A bad entity_category is dropped with a warning, not raised."""
-        entity = ESPWeaverSwitch(
-            coordinator, _binding(entity_category="nonsense"), TEST_DEVICE_NAME
-        )
-
-        assert entity.entity_category is None
-        assert "not a valid EntityCategory" in caplog.text
-
     def test_ignores_an_unknown_device_class(
         self, coordinator: MagicMock, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -190,15 +180,20 @@ class TestSwitchWrites:
         self, hass: HomeAssistant, coordinator: MagicMock
     ) -> None:
         """A device that answers no must not leave the switch showing yes."""
-        entity = ESPWeaverSwitch(coordinator, _binding(), TEST_DEVICE_NAME)
+        entity = ESPWeaverSwitch(
+            coordinator, _binding(), TEST_DEVICE_NAME, report={PARAM: False}
+        )
         entity.hass = hass
         entity.entity_id = "switch.test"
+        writes = record_state_writes(entity)
         coordinator.api.set_params = AsyncMock(return_value=WriteOutcome.REFUSED)
 
         with pytest.raises(HomeAssistantError) as err:
             await entity.async_turn_on()
         assert err.value.translation_key == "write_refused"
 
+        assert entity.is_on is False
+        writes.assert_not_called()
         coordinator.async_refresh.assert_awaited_once()
 
     async def test_an_unreachable_device_is_not_called_a_refusal(
@@ -209,15 +204,20 @@ class TestSwitchWrites:
         It never raises for one, so this, not an exception, is the path a
         switched-off device takes.
         """
-        entity = ESPWeaverSwitch(coordinator, _binding(), TEST_DEVICE_NAME)
+        entity = ESPWeaverSwitch(
+            coordinator, _binding(), TEST_DEVICE_NAME, report={PARAM: False}
+        )
         entity.hass = hass
         entity.entity_id = "switch.test"
+        writes = record_state_writes(entity)
         coordinator.api.set_params = AsyncMock(return_value=WriteOutcome.UNREACHABLE)
 
         with pytest.raises(HomeAssistantError) as err:
             await entity.async_turn_on()
         assert err.value.translation_key == "write_failed"
 
+        assert entity.is_on is False
+        writes.assert_not_called()
         coordinator.async_refresh.assert_awaited_once()
 
     async def test_a_transport_error_is_reported_as_homeassistant_error(
@@ -227,7 +227,9 @@ class TestSwitchWrites:
         entity = ESPWeaverSwitch(coordinator, _binding(), TEST_DEVICE_NAME)
         entity.hass = hass
         entity.entity_id = "switch.test"
-        coordinator.api.set_params = AsyncMock(side_effect=OSError("down"))
+        coordinator.api.set_params = AsyncMock(
+            side_effect=DeviceConnectionError("down")
+        )
 
         with pytest.raises(HomeAssistantError) as err:
             await entity.async_turn_on()

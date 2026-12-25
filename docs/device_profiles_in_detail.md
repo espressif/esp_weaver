@@ -110,8 +110,9 @@ device instance name.
 - **`services:`** declares **service** types, the `esp.service.*` entries of the
   node's `services[]`. The ten shared RainMaker services (`ota`, `time`,
   `schedule`, `scenes`, `system`, `local_control`, `connectivity`, `groups`,
-  `rmaker-controller`, `rmaker-user-auth`) come from the built-in
-  `device_profiles/service_layer.yaml`, so a product profile need not repeat them; a
+  `rmaker-controller`, `rmaker-user-auth`) come from the built-in service layer
+  (`service_layer.yaml`, part of the `aioespweaver` library the integration is built
+  on), so a product profile need not repeat them; a
   type it does declare replaces the built-in one. The layer only supplements the
   profile: only the types the product does not declare are taken from the layer.
 
@@ -172,14 +173,13 @@ already been added.
 Before looking for devices, the flow asks for the product: the vendor
 first, then one of that vendor's products. The product is
 your choice; the device need not be connected first. Together the two
-steps list **every file** found in four sources:
+steps list **every file** found in three sources:
 
 | Source | Marked in the list as | Where | Notes |
 |--------|-----------------------|-------|-------|
-| Built-in | `built-in` | `custom_components/esp_weaver/device_profiles/espressif/` (`classic/` and `neo/`) | Installed with the integration; always available. A copy of the repository's `vendors/espressif/` taken at packaging time; while the two are identical, each Espressif product is one line |
+| Built-in | `built-in` | The `esp-weaver-profiles` PyPI package the integration requires (`classic/` and `neo/`) | Installed with the integration; always available offline. Contains the profiles shipped in `esp-weaver-profiles` (such as `vendors/espressif/`) |
 | Your folder | `custom file` | `<config>/esp_weaver/` | Files you placed |
 | Cached | `saved` | `.storage/esp_weaver.profiles` | The copy a device was bound to, kept so it resolves offline; may be older than the file it came from |
-| Repository | `online` | [`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles) on GitHub, read over HTTPS | A local copy under `.storage/esp_weaver.repository`, in two layers. The index (one entry per product, a few hundred bytes each) is fetched when the list opens, and the copy's listing is updated to match it. A file is downloaded only when its product is selected, unless the copy already holds it with the hash given in the index, in which case nothing is fetched. A product already held is downloaded again by a refresh only when the index shows that its hash has changed, which is what raises the update repair for the devices bound to it. Each download is validated and its hash checked against the index. When the repository cannot be reached, the copy is listed as last synced and the list states this at the top; a product that has been downloaded once remains selectable offline, while a product never downloaded is rejected offline with "The selected product could not be loaded. Check the network connection or select another product." |
 
 **Step one: the vendor.** A list of vendor names, one per vendor with a
 profile. A file is listed under the `vendor` it declares, wherever it is located.
@@ -204,33 +204,26 @@ Temperature sensor-*
 ```
 
 Copies of a product that are identical (same name, same mapping) are shown as one
-line, wherever they are located: the built-in Espressif profiles and the
-repository's, a file you copied into your folder unchanged, and the copy kept
-from a device's binding while its original is unchanged. The copies do not differ,
-so the first in source order represents all of them (your folder,
-then built-in, then cached, then repository).
+line, wherever they are located: a file you copied into your folder unchanged,
+and the copy kept from a device's binding while its original is unchanged. The
+copies do not differ, so the first in source order represents all of them (your
+folder, then built-in, then cached).
 
 A product held in more than one **version** is listed once per version, and
 each of those lines is labelled with the source of its version -
-`built-in`, `custom file`, `saved`, `online` - so that you can select between them.
+`built-in`, `custom file`, `saved` - so that you can select between them.
 The integration does not choose for you, and no path or hash is shown, since the label is
 sufficient to distinguish the versions. Lines of products with one version carry no label, regardless of
 the other products. For example, a vendor with built-in files, a file of yours describing the same
-product differently, and a repository whose `humidifier.yaml` has changed
-since this version of the integration was packaged is listed as follows:
+product differently, and an older copy kept from an earlier device binding is listed as follows:
 
 ```
 Lightbulb-*
 Humidifier-*  [built-in]
-Humidifier-*  [online]
+Humidifier-*  [saved]
 Switch-*  [custom file]
 Switch-*  [built-in]
 ```
-
-While the repository is read from a pull request, its lines are labelled accordingly instead
-of `online` - `Switch-*  [pull request #123]` - which is the line the pull
-request's author looks for. Reading from a pull request is not available
-in this release; see [Publishing to the repository](#publishing-to-the-repository).
 
 Further information is added only when two lines would still be identical: two of
 your files naming the same `vendor` and `product` but mapping it differently
@@ -268,9 +261,7 @@ fields filter as you type, on the text the list shows, so
 `lightbulb` finds the first entry above. Typed text is not itself a selection; an
 entry must be selected from the filtered list.
 
-With the product selected, the flow continues with discovery and the PoP. This
-release offers local control only, so there is no step for choosing how to
-reach the device.
+With the product selected, the flow continues with discovery and the PoP.
 
 **Local discovery lists only that product's devices.** The firmware advertises
 its model in its mDNS TXT record (`model`, the value set by
@@ -287,7 +278,7 @@ again afterwards:
   products therefore each have two files, `classic/fan.yaml` for ESP RainMaker
   devices and `neo/fan.yaml` for ESP RainMaker Neo devices. The two files
   are one product - same ID (`espressif/fan`), same name - and the product
-  list shows one line, `Fan-*`; selecting it downloads both. The SDK a device
+  list shows one line, `Fan-*`. The SDK a device
   is built on is determined by the mDNS service it advertises,
   `_esp_local_ctrl._tcp` or `_esp_rmaker_ctrl._tcp`; devices of both are
   scanned for, and the selected device is checked against, and bound to, the
@@ -399,8 +390,8 @@ directly, or use upload or download.
 
 A device is bound to **the file content at the moment it was confirmed**,
 identified by a content hash and kept as a copy under `.storage`, not to a file
-path. Editing, deleting or replacing the file afterwards, or the repository
-publishing a new version, changes no device by itself. This is by design: a
+path. Editing, deleting or replacing the file afterwards, or upgrading the
+`esp-weaver-profiles` package, changes no device by itself. This is by design: a
 working device must not change because of a change made elsewhere.
 
 After a file changes, the integration re-reads the folders and compares on
@@ -413,7 +404,7 @@ many it would have; confirming switches all of them to the new content together
 and reloads them. If the repair is not confirmed, nothing changes.
 
 `esp_weaver.reload` therefore no longer rewrites entities directly. It re-reads
-the folders, refreshes the repository copy and the repairs above, and reloads
+the folders, refreshes the repairs above, and reloads
 every device, each still resolving against its own binding. Leave the three
 fields empty; with `url` it downloads the file first and then performs the same steps. **Settings**
 → **Tools** → **YAML** → **All YAML configuration** triggers the same
@@ -427,7 +418,7 @@ Common mistakes:
 | Uploaded under a new name | Two entries appear once the two files differ, both marked `custom file` and each carrying its file name | Keep the name and select the replace option, or delete the old file |
 | `overwrite` not enabled on the **Actions** page | Shown as selected but submitted as `false`; the file is reported as already existing | Turn on the field's enable switch first, then set the value; or write `overwrite: true` in YAML mode |
 | Looking for `esp_weaver.reload` before any device exists | The action is not on the **Actions** page | It is registered when the first device is added; upload or place the file instead |
-| The device is offline | Its entities stay as they are | Reload again once the device is online |
+| The device is offline | It is shown as retrying setup, its entities unavailable | Nothing: Home Assistant sets it up with the new content once it answers |
 
 ## Publishing to the repository
 
@@ -435,50 +426,16 @@ A product profile meant for many users can be submitted by pull request to
 the profile repository, [`espressif/esp-weaver-profiles`](https://github.com/espressif/esp-weaver-profiles) on GitHub, as
 `vendors/<vendor>/classic/<product>.yaml` for ESP RainMaker devices or
 `vendors/<vendor>/neo/<product>.yaml` for ESP RainMaker Neo devices; a product for both has a
-file in each. The repository accepts no file directly under `vendors/<vendor>/`. Once merged,
-every user sees it in the list when adding a device. The repository's README describes how to
-submit a profile and what the review covers.
+file in each. The repository accepts no file directly under `vendors/<vendor>/`.
+The repository's README describes how to submit a profile, what its CI checks
+(against [Profile format](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format.md)),
+and what review covers.
 
-`index.json` at the repository root lists each product's ID, vendor and product
-display names, `model`, path and content hash, generated by the repository's
-own tooling (`tools/build_index.sh`, on `tools/profilelib/`), which
-implements the same schema and content hash as the integration; the format
-it validates against is the repository's
-[Profile format](https://github.com/espressif/esp-weaver-profiles/blob/main/docs/profile_format.md).
-What a vendor's pull request carries, what its CI checks, how the index is
-regenerated and what review covers are described in the repository README and not
-repeated here. The integration fetches the whole index and
-never queries by model; it downloads a file only when its product is selected, and
-again only when the index shows that the product's hash has changed, and the hash of each download must match
-the index. Espressif's own
-products are edited in the repository like any vendor's; the built-in copies
-under `device_profiles/espressif/` are updated by maintainers when those
-change. No CI syncs or compares the two trees (or the two copies of the
-profile code) across the repositories; maintainers run
-`tools/check_shipped_profiles.py` and `tools/check_profile_code_sync.py`
-manually against a local checkout.
-
-A pull request's files are prepared so they can be tried before the merge,
-once the field below is enabled. Its CI
-(`.github/workflows/profile_index.yml`) builds the pull request's own
-`index.json` with the tool on each push and publishes it on the `ci-indexes`
-branch of `espressif/esp-weaver-profiles` as `pr-<number>/index.json`, naming the fork
-and commit it was built from; the directory is removed when the pull request
-is closed. The integration can read that index in place of the published one:
-it lists the pull request's products and downloads a product's file by the
-named commit when it is selected, as with the published repository. A file rejected by CI
-is rejected on the form with the same message. The choice is kept in
-`.storage/esp_weaver.repository` and read again at each start,
-`esp_weaver.reload` and each opening of the list; the list states at the top
-which pull request and which commit it shows. The index is read through
-GitHub's anonymous API, which allows 60 calls an hour, one per read; beyond that limit it is read as a raw
-file, which may lag by a few minutes.
-
-The field for this - the pull request number (`123`, `#123` or the URL),
-on the first step of **Add device** - is not
-shown in this release. The mechanism remains in place; the field is enabled
-with `REPOSITORY_SOURCE_FIELD_ENABLED` in `const.py`. When enabled, it is prefilled with
-the pull request currently followed, and clearing it returns to the published index.
+Built-in profiles reach the integration through the `esp-weaver-profiles` PyPI
+package and update when the integration requires a newer release of that
+package. Until a profile is included in a released package, users can install it
+directly into `<config>/esp_weaver/` (by copying the file, uploading it in the
+setup flow, or downloading it via `esp_weaver.reload(url=...)`).
 
 ## Further notes
 
@@ -641,9 +598,9 @@ Check in this order:
    service types under `services:`.
 6. **Encoding.** The file must be UTF-8. A file saved again in a local code page by
    Windows Notepad is rejected as a whole and reported as `is not UTF-8 encoded`.
-7. **Location.** A file in `custom_components/esp_weaver/device_profiles/` is
-   read and listed but is overwritten on upgrade, and a repair reports this; move it
-   to `<config>/esp_weaver/`.
+7. **Location.** Keep custom files in `<config>/esp_weaver/`. A file placed
+   inside the installed `esp-weaver-profiles` package directory is overwritten
+   or removed on upgrade.
 
 ### Some entities are not created
 

@@ -4,10 +4,9 @@
 
 """Everything a device could be bound to, gathered into one list.
 
-Shipped products, the configuration directory, copies kept from earlier
-bindings, and the local copy of the repository - refreshed first when asked to
-go online. Everything found is listed; nothing here prefers one copy over
-another or preselects anything.
+Shipped products (from ``esp-weaver-profiles``), the configuration directory,
+and copies kept from earlier bindings. Everything found is listed; nothing here
+prefers one copy over another or preselects anything.
 """
 
 from dataclasses import dataclass, field
@@ -15,20 +14,19 @@ import logging
 from pathlib import Path
 from typing import Any, cast
 
+from aioespweaver.profiles.product import (
+    SOURCE_BUILTIN,
+    SOURCE_CACHED,
+    SOURCE_LOCAL,
+    ProductCandidate,
+    ProfileProblem,
+)
+
 from homeassistant.core import HomeAssistant
 
 from ..data import domain_data
 from .loader import CUSTOM_PROFILE_DIR, scan_builtin, scan_local, sync_file_issues
-from .mirror import CatalogError, async_get_mirror
-from .product import (
-    SOURCE_BUILTIN,
-    SOURCE_CACHED,
-    SOURCE_LOCAL,
-    SOURCE_REPO,
-    ProductCandidate,
-    ProfileProblem,
-)
-from .store import async_get_store
+from .selection import async_get_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -111,26 +109,10 @@ class ProfileCatalog:
 
     candidates: dict[str, ProductCandidate]
     problems: list[ProfileProblem] = field(default_factory=list)
-    # Why the last refresh of the repository copy this run fell short. Empty
-    # when it was never asked, or when the copy holds everything listed.
-    index_error: str = ""
-    # Whether the repository copy was refreshed for this build.
-    online: bool = False
-    # When the repository copy was last brought up to the index, if ever.
-    repository_synced_at: str | None = None
-    # The pull request the copy follows instead of the published index, as
-    # typed, and the commit it was last read at; None when it follows the
-    # index.
-    repository_source: str | None = None
-    repository_commit: str | None = None
 
     def get(self, key: str) -> ProductCandidate | None:
         """Return the candidate offered under this key, if any."""
         return self.candidates.get(key)
-
-    def repository(self) -> list[ProductCandidate]:
-        """Return what the repository copy holds."""
-        return [c for c in self.candidates.values() if c.source == SOURCE_REPO]
 
     def by_id(self, wanted: str) -> list[ProductCandidate]:
         """Return every copy of the product with this id, in list order."""
@@ -224,8 +206,8 @@ class ProfileCatalog:
 
         Lines whose editions are the same files found in two places are one
         line: the first in list order (the user's folder, built-in, the kept
-        copy, the repository), with the editions only the others hold. Lines
-        that differ in an edition stay apart.
+        copy), with the editions only the others hold. Lines that differ in an
+        edition stay apart.
         """
         kept: list[list[ProductCandidate]] = []
         for line in self._placed(vendor):
@@ -255,9 +237,6 @@ class ProfileCatalog:
     def describe(self) -> dict[str, Any]:
         """Return a diagnostics-friendly summary."""
         return {
-            "online": self.online,
-            "index_error": self.index_error,
-            "repository_synced_at": self.repository_synced_at,
             "products": [c.describe() for c in self.sorted()],
             "problems": [
                 {"kind": p.kind, "file": str(p.path), "detail": p.detail}
@@ -273,47 +252,30 @@ def _scan_disk(custom_dir: Path) -> tuple[list[ProductCandidate], list[ProfilePr
     return [*builtin, *local], [*problems, *local_problems]
 
 
-async def async_build_catalog(hass: HomeAssistant, *, online: bool) -> ProfileCatalog:
-    """Assemble the list from disk, the store and the repository copy.
+async def async_build_catalog(hass: HomeAssistant) -> ProfileCatalog:
+    """Assemble the list from disk and the store.
 
-    With ``online``, the repository copy's index is refreshed first - the
-    list then shows the repository as it is, or as it was last seen when the
-    repository does not answer. A product's file is downloaded when it is
-    picked; see ``async_fetch_content``. The disk scan also refreshes the
-    repairs about unreadable files.
+    The disk scan also refreshes the repairs about unreadable files.
     """
     custom_dir = Path(hass.config.path(CUSTOM_PROFILE_DIR))
     on_disk, problems = await hass.async_add_executor_job(_scan_disk, custom_dir)
     store = await async_get_store(hass)
-    mirror = await async_get_mirror(hass)
-    if online:
-        await mirror.async_sync(hass)
 
-    found = [*on_disk, *store.candidates(), *mirror.candidates()]
+    found = [*on_disk, *store.candidates()]
     candidates = {candidate.key: candidate for candidate in found}
 
     sync_file_issues(hass, problems)
     catalog = ProfileCatalog(
         candidates=candidates,
         problems=problems,
-        index_error=mirror.sync_error,
-        online=online,
-        repository_synced_at=mirror.synced_at,
-        repository_source=mirror.source,
-        repository_commit=mirror.source_commit,
     )
     domain_data(hass).catalog = catalog
-    _LOGGER.debug(
-        "Profile catalog holds %d products (%d from the repository copy%s)",
-        len(candidates),
-        len(catalog.repository()),
-        ", just refreshed" if online and not mirror.sync_error else "",
-    )
+    _LOGGER.debug("Profile catalog holds %d products", len(candidates))
     return catalog
 
 
 async def async_get_catalog(hass: HomeAssistant) -> ProfileCatalog:
-    """Return the offline catalog, building it on first use, under a lock."""
+    """Return the catalog, building it on first use, under a lock."""
     data = domain_data(hass)
     if data.catalog is not None:
         return data.catalog
@@ -323,30 +285,10 @@ async def async_get_catalog(hass: HomeAssistant) -> ProfileCatalog:
         # type checker cannot see the await inside the lock, hence the cast.
         if (built := cast(ProfileCatalog | None, data.catalog)) is not None:
             return built
-        return await async_build_catalog(hass, online=False)
+        return await async_build_catalog(hass)
 
 
-async def async_refresh_catalog(hass: HomeAssistant, *, online: bool) -> ProfileCatalog:
-    """Read everything again, refreshing the repository copy first if asked."""
+async def async_refresh_catalog(hass: HomeAssistant) -> ProfileCatalog:
+    """Read everything again from disk and the store."""
     async with domain_data(hass).catalog_lock:
-        return await async_build_catalog(hass, online=online)
-
-
-async def async_fetch_content(
-    hass: HomeAssistant, candidate: ProductCandidate
-) -> ProductCandidate:
-    """Return the candidate with its content in hand, downloading if it has none.
-
-    A repository product is fetched when the copy does not hold it at the
-    hash the index promises, and kept, so the next pick of it is offline.
-
-    Raises:
-        CatalogError: The product could not be fetched or is not a profile.
-    """
-    if candidate.source == SOURCE_REPO:
-        mirror = await async_get_mirror(hass)
-        return await mirror.async_fetch(hass, candidate)
-    # Every other source is read from a file or the store, content and all.
-    if candidate.content is None:
-        raise CatalogError(f"{candidate.id} from {candidate.source} has no content")
-    return candidate
+        return await async_build_catalog(hass)

@@ -4,12 +4,12 @@
 
 """Fetches one text file from the web, within a size limit."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final, Literal
+from typing import Final, Literal, override
 from urllib.parse import urlparse
 
 from aiohttp import ClientError, ClientTimeout
+
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -26,6 +26,7 @@ class DownloadError(Exception):
     kind: Failure
     detail: str
 
+    @override
     def __str__(self) -> str:
         """Return the detail, which is what a log line wants."""
         return self.detail
@@ -33,6 +34,9 @@ class DownloadError(Exception):
 
 # The most a profile may weigh; the largest shipped one is around 40 KB.
 MAX_PROFILE_SIZE: Final[int] = 512 * 1024
+
+# Where GitHub serves a repository's files as they are.
+GITHUB_RAW: Final = "https://raw.githubusercontent.com"
 
 
 def require_web_url(url: str) -> None:
@@ -50,7 +54,6 @@ async def async_fetch_text(
     url: str,
     limit: int,
     timeout: ClientTimeout,
-    headers: Mapping[str, str] | None = None,
 ) -> str:
     """Download ``url`` as UTF-8 text of at most ``limit`` bytes.
 
@@ -60,7 +63,7 @@ async def async_fetch_text(
     require_web_url(url)
     session = async_get_clientsession(hass)
     try:
-        async with session.get(url, timeout=timeout, headers=headers) as response:
+        async with session.get(url, timeout=timeout) as response:
             require_web_url(str(response.url))
             # Not raise_for_status, so the status itself reaches the message.
             if response.status != 200:

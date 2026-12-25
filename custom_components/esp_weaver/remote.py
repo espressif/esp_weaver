@@ -6,7 +6,7 @@
 
 from collections.abc import Iterable
 import logging
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.remote import (
     ATTR_ACTIVITY,
@@ -16,9 +16,8 @@ from homeassistant.components.remote import (
 from homeassistant.const import Platform
 from homeassistant.exceptions import HomeAssistantError
 
-from .entity import ATTR_STATE, ESPWeaverPoweredEntity
-from .helpers.discovery import binding_platform_setup
-from .identity import DOMAIN
+from .const import DOMAIN
+from .entity import ATTR_STATE, ESPWeaverPoweredEntity, binding_platform_setup
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,6 +35,7 @@ class ESPWeaverRemote(ESPWeaverPoweredEntity, RemoteEntity):
     Power and activity travel in one write.
     """
 
+    @override
     def _configure(self) -> None:
         """Set up the remote."""
         binding = self._binding
@@ -52,10 +52,12 @@ class ESPWeaverRemote(ESPWeaverPoweredEntity, RemoteEntity):
                 )
 
     @property
+    @override
     def current_activity(self) -> str | None:
         """Return the scene the remote is running, if it has scenes."""
         return self._value(ATTR_CURRENT_ACTIVITY, str)
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the remote on, into a given activity when one was asked for."""
         values: dict[str, Any] = {ATTR_STATE: True}
@@ -64,10 +66,12 @@ class ESPWeaverRemote(ESPWeaverPoweredEntity, RemoteEntity):
             values[ATTR_CURRENT_ACTIVITY] = activity
         await self._apply(values)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the remote off."""
         await self._apply({ATTR_STATE: False})
 
+    @override
     async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Refuse to send a command: RainMaker has no notion of one.
 
@@ -83,6 +87,7 @@ class ESPWeaverRemote(ESPWeaverPoweredEntity, RemoteEntity):
             translation_placeholders={"entity": self._binding.name},
         )
 
+    @override
     async def async_learn_command(self, **kwargs: Any) -> None:
         """Refuse to learn a command. See :meth:`async_send_command`.
 
@@ -95,6 +100,7 @@ class ESPWeaverRemote(ESPWeaverPoweredEntity, RemoteEntity):
             translation_placeholders={"entity": self._binding.name},
         )
 
+    @override
     async def async_delete_command(self, **kwargs: Any) -> None:
         """Refuse to delete a command. See :meth:`async_send_command`.
 

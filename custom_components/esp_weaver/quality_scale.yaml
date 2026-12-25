@@ -15,13 +15,14 @@ rules:
       Local nodes are polled over the LAN every 60 seconds to refresh their
       state and confirm they are still reachable.
   brands:
-    status: exempt
-    comment: Custom integration, not in the core repository.
+    status: done
+    comment: >-
+      Brand images are shipped under brand/ (icon, logo, dark_logo, and their
+      @2x variants).
   common-modules:
     status: done
     comment: coordinator.py, entity.py and const.py.
-  config-flow:
-    status: done
+  config-flow: done
   config-flow-test-coverage:
     status: done
     comment: >-
@@ -31,14 +32,16 @@ rules:
   dependency-transparency:
     status: done
     comment: >-
-      The shipped surface is local control only (CLOUD_CONTROL_ENABLED is
-      False). The only requirement in the manifest is protobuf, open source
-      on PyPI. Cloud control is not supported in this release; its code stays
-      in the tree but is not offered in the UI and brings no dependency.
+      The manifest requires aioespweaver (the device session layer and the
+      profile logic) and esp-weaver-profiles (the built-in profiles), both
+      open source on PyPI, each release built from a tag of its repository.
   docs-actions:
     status: done
     comment: >-
       README, section "Updates" (esp_weaver.reload).
+  docs-conditions:
+    status: exempt
+    comment: This integration does not have any conditions.
   docs-high-level-description:
     status: done
     comment: README.
@@ -48,6 +51,9 @@ rules:
   docs-removal-instructions:
     status: done
     comment: README, section "Removing the Integration".
+  docs-triggers:
+    status: exempt
+    comment: This integration does not have any triggers.
   entity-event-setup:
     status: done
     comment: >-
@@ -56,25 +62,21 @@ rules:
   entity-unique-id:
     status: done
     comment: node_id plus the profile key of the entity.
-  has-entity-name:
-    status: done
+  has-entity-name: done
   runtime-data:
     status: done
     comment: The coordinator is entry.runtime_data.
   test-before-configure:
     status: done
     comment: >-
-      The local flow opens a session with the PoP before creating the entry;
-      the cloud flow lists the node from the account.
+      The flow opens a session with the PoP before creating the entry.
   test-before-setup:
-    status: todo
+    status: done
     comment: >-
-      A cloud node without a RainMaker session raises ConfigEntryNotReady. A
-      local node that does not answer is set up anyway, with its entities
-      unavailable until mDNS finds it again: the entities are discovered by
-      the first refresh, after the platforms are forwarded, and a failure
-      there cannot be turned into a retry without forwarding them twice (see
-      _first_refresh in __init__.py). Met for cloud nodes, not for local.
+      async_setup_entry opens the session and reads the node before anything
+      is built on it, at the entry's address and failing that at the one the
+      node announces on mDNS. A node that does not answer, or does not say
+      what it is made of, raises ConfigEntryNotReady.
   unique-config-entry:
     status: done
     comment: The node id is the unique id.
@@ -86,13 +88,12 @@ rules:
       Every failed write raises HomeAssistantError (write_not_supported,
       write_refused or write_failed), invalid input ServiceValidationError,
       all with translation keys.
-  config-entry-unloading:
-    status: done
+  config-entry-unloading: done
   docs-configuration-parameters:
     status: done
     comment: >-
       The Configure dialog rebinds a device to another product: README,
-      section "Device Profiles" › "Updates", and docs/device_profiles.md,
+      section "Device Profiles" › "Updates", and docs/device_profiles_in_detail.md,
       "Switching a device already added".
   docs-installation-parameters:
     status: done
@@ -102,14 +103,13 @@ rules:
     comment: >-
       Entities follow the coordinator, which reports whether the node
       answered its last poll.
-  integration-owner:
-    status: done
+  integration-owner: done
   log-when-unavailable:
     status: done
     comment: >-
-      Coordinator starts unavailable; logs once at info on loss and once on
-      recovery (_set_available), without treating the first successful reach
-      as a recovery.
+      A node starts as unavailable; the library logs once at info on loss and
+      once on recovery (aioespweaver.reconnect.ReconnectLogic), without
+      treating the first successful reach as a recovery.
   parallel-updates:
     status: done
     comment: >-
@@ -117,18 +117,16 @@ rules:
       write to the device use 1, since each write is an HTTP request the node
       handles best one at a time.
   reauthentication-flow:
-    status: todo
+    status: exempt
     comment: >-
-      A local node has no credential that can change. A cloud node whose
-      RainMaker session has expired is retried until the CLI is logged in
-      again, rather than being offered a reauth step.
+      A node's PoP cannot be changed on the device, so there is no credential
+      to ask for again.
   test-coverage:
     status: done
     comment: CI fails under 95% coverage.
 
   # Gold
-  devices:
-    status: done
+  devices: done
   diagnostics:
     status: done
     comment: PoP and other secrets are redacted.
@@ -155,8 +153,8 @@ rules:
   docs-examples:
     status: done
     comment: >-
-      docs/device_profiles.md, sections "File structure" (an annotated profile),
-      "Copy an existing definition" and "Alert events".
+      docs/device_profiles_in_detail.md, sections "File structure" (an annotated
+      profile), "Copy an existing definition" and "Alert events".
   docs-known-limitations:
     status: done
     comment: README, section "Known Limitations".
@@ -168,7 +166,9 @@ rules:
     comment: README, section "Features".
   docs-troubleshooting:
     status: done
-    comment: README, section "Troubleshooting"; docs/device_profiles.md for profiles.
+    comment: >-
+      README, section "Troubleshooting"; docs/device_profiles_in_detail.md for
+      profiles.
   docs-use-cases:
     status: done
     comment: README, section "Features".
@@ -186,17 +186,14 @@ rules:
     comment: >-
       Every entity is one the profile author chose to expose; nothing is
       noisy by nature.
-  entity-translations:
-    status: done
-  exception-translations:
-    status: done
-  icon-translations:
-    status: todo
+  entity-translations: done
+  exception-translations: done
+  icon-translations: todo
   reconfiguration-flow:
     status: exempt
     comment: >-
-      A local node's address is followed by mDNS and its PoP cannot be
-      changed on the device; a cloud node has nothing to configure.
+      A node's address is followed by mDNS and its PoP cannot be changed on
+      the device.
   repair-issues:
     status: done
     comment: Profile problems and available profile updates are raised as issues.
@@ -210,8 +207,7 @@ rules:
   async-dependency:
     status: todo
     comment: >-
-      The local-control transport is http.client run in the executor, and
-      the cloud is reached through the RainMaker CLI as a subprocess.
+      The local-control transport is http.client run in the executor.
   inject-websession:
     status: todo
     comment: >-
@@ -220,5 +216,4 @@ rules:
   strict-typing:
     status: done
     comment: >-
-      mypy runs on custom_components/esp_weaver and tests via pyproject.toml;
-      iot/local_ctrl is excluded.
+      mypy runs on custom_components/esp_weaver and tests via pyproject.toml.

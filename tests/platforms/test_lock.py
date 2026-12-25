@@ -5,14 +5,17 @@
 """Tests for the profile-driven lock platform."""
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
-from homeassistant.core import HomeAssistant
+from aioespweaver.managers.property_manager import WriteOutcome
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
+import pytest
 
 from custom_components.esp_weaver.lock import ESPWeaverLock
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
-from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from tests.conftest import TEST_DEVICE_NAME, TEST_NODE_ID, record_state_writes
 
 DEVICE = "Lock"
 PARAM = "Lock State"
@@ -112,3 +115,19 @@ class TestLockWrites:
             TEST_NODE_ID, {DEVICE: {PARAM: UNLOCKED}}
         )
         assert entity.is_locked is False
+
+    async def test_failed_unlock_does_not_show_unlocked(
+        self, hass: HomeAssistant, coordinator: MagicMock
+    ) -> None:
+        """An unconfirmed unlock must not leave the lock showing unlocked."""
+        entity = _entity(coordinator, {PARAM: LOCKED})
+        entity.hass = hass
+        entity.entity_id = "lock.test"
+        writes = record_state_writes(entity)
+        coordinator.api.set_params = AsyncMock(return_value=WriteOutcome.UNREACHABLE)
+
+        with pytest.raises(HomeAssistantError):
+            await entity.async_unlock()
+
+        assert entity.is_locked is True
+        writes.assert_not_called()

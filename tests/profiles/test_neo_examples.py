@@ -13,13 +13,13 @@ They are resolved against the products filed under ``neo/``.
 import copy
 from typing import Any
 
+from aioespweaver.parsers.neo_node import classic_node_config
+from aioespweaver.profiles.product import GROUP_CLASSIC, GROUP_NEO
+from aioespweaver.profiles.resolver import Resolution, resolve_bindings
 import pytest
 
-from custom_components.esp_weaver.iot.parsers.neo_node import classic_node_config
-from custom_components.esp_weaver.profiles.product import GROUP_CLASSIC, GROUP_NEO
-from custom_components.esp_weaver.profiles.resolver import Resolution, resolve_bindings
 from tests.conftest import shipped_registry
-from tests.iot.neo_fake import NEO_SWITCH, NEO_SWITCH_PARAMS
+from tests.neo_fake import NEO_SWITCH, NEO_SWITCH_PARAMS
 
 
 def _param(

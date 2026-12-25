@@ -2,33 +2,42 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""ESP-Weaver base entity classes."""
+"""ESP-Weaver base entity classes, and the platform setup that builds them.
 
-from collections.abc import Callable, Container, Iterable, Mapping
+Every platform supplies its name and entity class; turning a node's resolved
+bindings into that platform's entities is shared.
+"""
+
+from collections.abc import Callable, Container, Coroutine, Mapping
 from datetime import date, datetime, time
 from enum import Enum, IntFlag, StrEnum
 import logging
-from typing import TYPE_CHECKING, Any, Final, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Final, override
 
-from aiohttp import ClientError
+from aioespweaver import DeviceConnectionError, WriteOutcome, entity_unique_id
+from aioespweaver.profiles import EntityBinding, ParamBinding
+
 from homeassistant.const import EntityCategory, UnitOfTemperature
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import UndefinedType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .helpers.binding_types import device_class_of, enum_member
-from .helpers.signals import signal_params_update
-from .identity import DOMAIN, entity_unique_id
-from .iot.managers.property_manager import WriteOutcome
-from .profiles import EntityBinding, ParamBinding
+from .const import DOMAIN
+from .helpers.binding_types import device_class_of
+from .helpers.signals import (
+    signal_binding_discovered,
+    signal_binding_removed,
+    signal_params_update,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from .coordinator import ESPDataUpdateCoordinator
+    from .coordinator import ESPConfigEntry, ESPDataUpdateCoordinator
 
 # Profile attribute names that more than one platform reads. Names only one
 # platform knows about stay in that platform.
@@ -45,11 +54,6 @@ ATTR_POSITION: Final = "position"
 POSITION_CLOSED: Final = 0
 POSITION_OPEN: Final = 100
 
-_T = TypeVar("_T")
-_EnumT = TypeVar("_EnumT", bound=Enum)
-_FlagT = TypeVar("_FlagT", bound=IntFlag)
-_MomentT = TypeVar("_MomentT", date, time, datetime)
-
 
 class ESPWeaverBaseEntity(CoordinatorEntity["ESPDataUpdateCoordinator"]):
     """Base entity for ESP-Weaver devices.
@@ -63,7 +67,7 @@ class ESPWeaverBaseEntity(CoordinatorEntity["ESPDataUpdateCoordinator"]):
 
     def __init__(
         self,
-        coordinator: "ESPDataUpdateCoordinator",
+        coordinator: ESPDataUpdateCoordinator,
         node_id: str,
         entity_key: str,
         device_name: str | None = None,
@@ -87,9 +91,10 @@ class ESPWeaverBaseEntity(CoordinatorEntity["ESPDataUpdateCoordinator"]):
         )
 
     @property
+    @override
     def available(self) -> bool:
         """Return True if the device answered its last poll."""
-        return self.coordinator.is_available
+        return super().available and self.coordinator.is_available
 
 
 class ESPWeaverBindingEntity(ESPWeaverBaseEntity):
@@ -105,7 +110,7 @@ class ESPWeaverBindingEntity(ESPWeaverBaseEntity):
 
     def __init__(
         self,
-        coordinator: "ESPDataUpdateCoordinator",
+        coordinator: ESPDataUpdateCoordinator,
         binding: EntityBinding,
         device_name: str | None,
         report: Mapping[str, Any] | None = None,
@@ -119,8 +124,9 @@ class ESPWeaverBindingEntity(ESPWeaverBaseEntity):
         )
         self._binding = binding
         self._attr_icon = binding.icon
-        self._attr_entity_category = enum_member(
-            binding, binding.entity_category, EntityCategory
+        # One of the two values the profile schema allows, or nothing.
+        self._attr_entity_category = (
+            EntityCategory(binding.entity_category) if binding.entity_category else None
         )
         # The translation keys are the profile keys, so a translated entity
         # keeps its translated name and the rest fall back to the profile's.
@@ -137,11 +143,13 @@ class ESPWeaverBindingEntity(ESPWeaverBaseEntity):
         """Set up what the platform needs before the first report is applied."""
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the parameters the profile keeps as read-only detail."""
         return dict(self._extra)
 
     @property
+    @override
     def name(self) -> str | UndefinedType | None:
         """Return the translated name, or the one the profile declares.
 
@@ -160,10 +168,12 @@ class ESPWeaverBindingEntity(ESPWeaverBaseEntity):
         return platform_data.platform_translations.get(key) or self._binding.name
 
     @property
+    @override
     def suggested_object_id(self) -> str | None:
         """Return the profile's name, so entity_ids stay language neutral."""
         return self._binding.name
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Start listening for this device's parameter reports."""
         await super().async_added_to_hass()
@@ -191,7 +201,9 @@ class ESPWeaverBindingEntity(ESPWeaverBaseEntity):
         Returns:
             True when an attribute or the state changed.
         """
-        changed = self._adopt(self._binding.extra_attributes, reported, self._extra)
+        changed = self._binding.adopt(
+            self._binding.extra_attributes, reported, self._extra
+        )
         return self._apply_report(reported) or changed
 
     def _apply_report(self, reported: dict[str, Any]) -> bool:
@@ -206,23 +218,10 @@ class ESPWeaverBindingEntity(ESPWeaverBaseEntity):
         if report:
             self._adopt_report(dict(report))
 
-    def _param_of(self, attribute: str) -> ParamBinding | None:
-        """Return the parameter one attribute is bound to, if the device has it."""
-        return self._binding.attributes.get(
-            attribute
-        ) or self._binding.extra_attributes.get(attribute)
-
     def _mentions(self, attribute: str, reported: dict[str, Any]) -> bool:
         """Return True if a report carries a value for this attribute."""
-        param = self._param_of(attribute)
+        param = self._binding.param_of(attribute)
         return param is not None and param.param in reported
-
-    def _read(self, attribute: str, reported: dict[str, Any]) -> Any:
-        """Return one attribute's HA-side value from a report, or None."""
-        param = self._param_of(attribute)
-        if param is None or param.param not in reported:
-            return None
-        return param.to_ha(reported[param.param])
 
     def _read_primary(self, reported: dict[str, Any]) -> Any:
         """Return the primary parameter's HA-side value from a report, or None."""
@@ -231,36 +230,9 @@ class ESPWeaverBindingEntity(ESPWeaverBaseEntity):
             return None
         return primary.to_ha(reported[primary.param])
 
-    def _adopt(
-        self,
-        attributes: Iterable[str],
-        reported: dict[str, Any],
-        store: dict[str, Any],
-    ) -> bool:
-        """Copy the reported values of some attributes into ``store``.
-
-        An attribute the report leaves out is left alone.
-
-        Returns:
-            True if any value changed.
-        """
-        changed = False
-        for name in attributes:
-            value = self._read(name, reported)
-            if value is None or store.get(name) == value:
-                continue
-            store[name] = value
-            changed = True
-        return changed
-
     async def _write(self, value: Any, attribute: str | None = None) -> None:
         """Send one attribute to the device."""
         await self._send(self._binding.command(value, attribute))
-
-    async def _write_optimistic(self, value: Any, attribute: str | None = None) -> None:
-        """Show the new value, then send it; ``_send`` rolls back a refused write."""
-        self.async_write_ha_state()
-        await self._write(value, attribute)
 
     async def _send(self, payload: dict[str, Any]) -> None:
         """Send a built payload to the device.
@@ -277,16 +249,13 @@ class ESPWeaverBindingEntity(ESPWeaverBaseEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="write_not_supported",
-                translation_placeholders={
-                    "entity": self._binding.name,
-                    "node_id": self._node_id,
-                },
+                translation_placeholders={"entity": self._binding.name},
             )
 
-        placeholders = {"entity": self._binding.name, "node_id": self._node_id}
+        placeholders = {"entity": self._binding.name}
         try:
             outcome = await self.coordinator.api.set_params(self._node_id, payload)
-        except (OSError, ClientError, RuntimeError) as err:
+        except DeviceConnectionError as err:
             # The device layer answers rather than raises; this is the net
             # under anything that still gets out.
             await self._resync()
@@ -311,9 +280,10 @@ class ESPWeaverBindingEntity(ESPWeaverBaseEntity):
         )
 
     async def _resync(self) -> None:
-        """Ask the device for its real state after an optimistic write went wrong.
+        """Ask the device for its real state after a write went wrong.
 
-        Now, not at the next debounced refresh: the wrong value is showing.
+        Now, not at the next debounced refresh: the device may have changed
+        state or gone out of reach.
         """
         await self.coordinator.async_refresh()
 
@@ -331,6 +301,7 @@ class ESPWeaverOnOffEntity(ESPWeaverBindingEntity):
     # would go unseen.
     _attr_is_on: bool | None
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Adopt the on/off state the device reported."""
         return self._adopt_on_off(reported)
@@ -352,9 +323,10 @@ class ESPWeaverToggleEntity(ESPWeaverOnOffEntity):
     """A binding entity whose on/off primary parameter can be written."""
 
     async def _set(self, state: bool) -> None:
-        """Send a new state to the device and adopt it optimistically."""
+        """Send a new state to the device and adopt it once confirmed."""
+        await self._write(state)
         self._attr_is_on = state
-        await self._write_optimistic(state)
+        self.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on."""
@@ -374,7 +346,7 @@ class ESPWeaverCompositeEntity(ESPWeaverBindingEntity):
 
     def __init__(
         self,
-        coordinator: "ESPDataUpdateCoordinator",
+        coordinator: ESPDataUpdateCoordinator,
         binding: EntityBinding,
         device_name: str | None,
         report: Mapping[str, Any] | None = None,
@@ -383,9 +355,10 @@ class ESPWeaverCompositeEntity(ESPWeaverBindingEntity):
         self._values: dict[str, Any] = {}
         super().__init__(coordinator, binding, device_name, report)
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Adopt every attribute of this entity that the report mentions."""
-        return self._adopt(self._binding.attributes, reported, self._values)
+        return self._binding.adopt(self._binding.attributes, reported, self._values)
 
     def _apply_checked(
         self, reported: dict[str, Any], attribute: str, known: Container[Any], what: str
@@ -409,7 +382,7 @@ class ESPWeaverCompositeEntity(ESPWeaverBindingEntity):
         param = self._binding.attributes.get(attribute)
         return list(param.ha_options or ()) if param else []
 
-    def _value(self, attribute: str, cast: Callable[[Any], _T]) -> _T | None:
+    def _value[_T](self, attribute: str, cast: Callable[[Any], _T]) -> _T | None:
         """Return an attribute's last reported value as ``cast`` sees it, or None."""
         value = self._values.get(attribute)
         return None if value is None else cast(value)
@@ -419,7 +392,7 @@ class ESPWeaverCompositeEntity(ESPWeaverBindingEntity):
         return self._binding.commands(values)
 
     async def _apply(self, values: dict[str, Any]) -> None:
-        """Send one combined write and adopt it without waiting for the echo.
+        """Send one combined write and adopt it once the device accepts it.
 
         One write, so a fan told to start at a speed never briefly runs at the
         old one. Only attributes the device has a parameter for are adopted;
@@ -429,14 +402,9 @@ class ESPWeaverCompositeEntity(ESPWeaverBindingEntity):
             HomeAssistantError: If the device can take none of it.
         """
         payload = self._write_payload(values)
-        writable = {
-            attribute: value
-            for attribute, value in values.items()
-            if (param := self._binding.attributes.get(attribute)) and param.writable
-        }
-        self._values.update(writable)
-        self.async_write_ha_state()
         await self._send(payload)
+        self._values.update(self._binding.accepted(values))
+        self.async_write_ha_state()
 
 
 class ESPWeaverPositionEntity(ESPWeaverCompositeEntity):
@@ -467,14 +435,9 @@ class ESPWeaverThermostatEntity(ESPWeaverCompositeEntity):
 
     Climate and water_heater differ in how they fold power and mode together,
     but their temperature half is the same.
-
-    Home Assistant 2026.11 renamed the temperature properties to ``native_*``
-    and stops reading the old names in 2027.11, so each is defined under the
-    new name and aliased to the old one. The aliases are hidden from the type
-    checker, because the old names are final from 2026.11.
     """
 
-    _temperature_unit: str = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit: str
     _attr_min_temp: float
     _attr_max_temp: float
     _attr_target_temperature_step: float | None
@@ -483,7 +446,9 @@ class ESPWeaverThermostatEntity(ESPWeaverCompositeEntity):
         """Adopt the profile's unit and the setpoint range the firmware reported."""
         # RainMaker firmware reports Celsius unless the profile says otherwise;
         # Home Assistant converts for display either way.
-        self._temperature_unit = self._binding.unit or UnitOfTemperature.CELSIUS
+        self._attr_native_temperature_unit = (
+            self._binding.unit or UnitOfTemperature.CELSIUS
+        )
         target = self._binding.attributes.get(ATTR_TARGET_TEMPERATURE)
         if target is None:
             return
@@ -493,18 +458,13 @@ class ESPWeaverThermostatEntity(ESPWeaverCompositeEntity):
         if (step := bounds.get("step")) is not None:
             self._attr_target_temperature_step = float(step)
 
-    def _with_off(self, modes: list[_T], fallback: _T, off: _T) -> list[_T]:
+    def _with_off[_T](self, modes: list[_T], fallback: _T, off: _T) -> list[_T]:
         """Complete a declared mode list: at least one mode, and off when there is power."""
         if not modes:
             modes.append(fallback)
         if self._has(ATTR_STATE) and off not in modes:
             modes.insert(0, off)
         return modes
-
-    @property
-    def native_temperature_unit(self) -> str:
-        """Return the unit the device reports temperatures in."""
-        return self._temperature_unit
 
     @property
     def native_current_temperature(self) -> float | None:
@@ -515,12 +475,6 @@ class ESPWeaverThermostatEntity(ESPWeaverCompositeEntity):
     def native_target_temperature(self) -> float | None:
         """Return the setpoint, if the device has one."""
         return self._value(ATTR_TARGET_TEMPERATURE, float)
-
-    if not TYPE_CHECKING:
-        # The names Home Assistant reads before 2026.11.
-        temperature_unit = native_temperature_unit
-        current_temperature = native_current_temperature
-        target_temperature = native_target_temperature
 
 
 class ESPWeaverPoweredEntity(ESPWeaverCompositeEntity):
@@ -551,7 +505,7 @@ class ESPWeaverActivityEntity(ESPWeaverCompositeEntity):
         self._state_attribute = attribute
         self._commands = resolve_commands(self._binding, attribute, wanted)
 
-    def _command_features(
+    def _command_features[_FlagT: IntFlag](
         self, table: Mapping[str, tuple[Any, _FlagT]], features: _FlagT
     ) -> _FlagT:
         """Add the feature flag of every accepted command found in ``table``."""
@@ -560,7 +514,7 @@ class ESPWeaverActivityEntity(ESPWeaverCompositeEntity):
                 features |= table[command][1]
         return features
 
-    def _reported(self, enum: type[_EnumT]) -> _EnumT | None:
+    def _reported[_EnumT: Enum](self, enum: type[_EnumT]) -> _EnumT | None:
         """Return the reported state as a member of the platform's enum."""
         return reported_member(
             enum,
@@ -571,9 +525,7 @@ class ESPWeaverActivityEntity(ESPWeaverCompositeEntity):
 
     async def _command(self, command: str) -> None:
         """Ask the device to move to the state a command stands for."""
-        value = command_state(
-            self._commands, command, self._node_id, self._binding.name
-        )
+        value = command_state(self._commands, command, self._binding.name)
         await self._apply({self._state_attribute: value})
 
 
@@ -600,7 +552,7 @@ def resolve_commands(
     return {command: state for command, state in wanted.items() if state in listed}
 
 
-def reported_member(
+def reported_member[_EnumT: Enum](
     enum: type[_EnumT], value: object, node_id: str, name: str
 ) -> _EnumT | None:
     """Read one reported string as a member of a Home Assistant enum.
@@ -628,9 +580,7 @@ def reported_member(
     return None
 
 
-def command_state(
-    commands: Mapping[str, str], command: str, node_id: str, name: str
-) -> str:
+def command_state(commands: Mapping[str, str], command: str, name: str) -> str:
     """Return the state a command asks for, on a device that accepts it.
 
     Raises:
@@ -641,7 +591,7 @@ def command_state(
     """
     state = commands.get(command)
     if state is None:
-        placeholders = {"entity": name, "node_id": node_id, "command": command}
+        placeholders = {"entity": name, "command": command}
         if not commands:
             # No list to give, and no word for an empty one that would read
             # in every language.
@@ -661,7 +611,7 @@ def command_state(
     return state
 
 
-class ESPWeaverMomentEntity(ESPWeaverBindingEntity, Generic[_MomentT]):
+class ESPWeaverMomentEntity[_MomentT: (date, time, datetime)](ESPWeaverBindingEntity):
     """A date, a time of day or an instant held in one device parameter.
 
     A subclass supplies only the pair of conversions its type needs.
@@ -672,6 +622,7 @@ class ESPWeaverMomentEntity(ESPWeaverBindingEntity, Generic[_MomentT]):
     # written on this class would hide that, so the first value would stay.
     _attr_native_value: _MomentT | None
 
+    @override
     def _configure(self) -> None:
         """Start with no value."""
         self._attr_native_value = None
@@ -684,6 +635,7 @@ class ESPWeaverMomentEntity(ESPWeaverBindingEntity, Generic[_MomentT]):
         """Turn a new value into what the device's parameter expects."""
         raise NotImplementedError
 
+    @override
     def _apply_report(self, reported: dict[str, Any]) -> bool:
         """Adopt the moment the device reported."""
         raw = self._read_primary(reported)
@@ -697,6 +649,83 @@ class ESPWeaverMomentEntity(ESPWeaverBindingEntity, Generic[_MomentT]):
         return True
 
     async def async_set_value(self, value: _MomentT) -> None:
-        """Send a new value to the device and adopt it optimistically."""
+        """Send a new value to the device and adopt it once confirmed."""
+        await self._write(self._format(value))
         self._attr_native_value = value
-        await self._write_optimistic(self._format(value))
+        self.async_write_ha_state()
+
+
+type PlatformSetup = Callable[
+    [HomeAssistant, ESPConfigEntry, AddConfigEntryEntitiesCallback],
+    Coroutine[Any, Any, None],
+]
+
+
+def binding_platform_setup(platform_name: str, entity_cls: type) -> PlatformSetup:
+    """Return the ``async_setup_entry`` of a platform built from bindings."""
+
+    async def async_setup_entry(
+        hass: HomeAssistant,
+        config_entry: ESPConfigEntry,
+        async_add_entities: AddConfigEntryEntitiesCallback,
+    ) -> None:
+        setup_binding_platform(
+            hass, config_entry, async_add_entities, platform_name, entity_cls
+        )
+
+    return async_setup_entry
+
+
+def setup_binding_platform(
+    hass: HomeAssistant,
+    config_entry: ESPConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    platform_name: str,
+    entity_cls: type,
+) -> None:
+    """Create this platform's entities from the bindings a node resolved.
+
+    Entities are cached on the coordinator by binding key (the unique_id
+    suffix), so a binding announced twice cannot produce two entities. Each
+    gets the current report, so it starts with the values already published.
+    """
+    coordinator = config_entry.runtime_data
+    node_id = coordinator.node_id
+    discovered = coordinator.discovered_entities.setdefault(platform_name, {})
+
+    @callback
+    def handle_binding_discovered(
+        binding: EntityBinding, report: Mapping[str, Any]
+    ) -> None:
+        """Create an entity for one resolved binding."""
+        if binding.platform != platform_name or binding.key in discovered:
+            return
+
+        entity = entity_cls(
+            coordinator=coordinator,
+            binding=binding,
+            device_name=config_entry.title,
+            report=report,
+        )
+        discovered[binding.key] = entity
+        async_add_entities([entity])
+
+    @callback
+    def handle_binding_removed(platform: str, key: str) -> None:
+        """Drop the platform's record of an entity Home Assistant has removed.
+
+        Otherwise the key would look taken to a later discovery.
+        """
+        if platform == platform_name and discovered.pop(key, None) is not None:
+            _LOGGER.debug("Dropped %s %r from %s", platform_name, key, node_id)
+
+    config_entry.async_on_unload(
+        async_dispatcher_connect(
+            hass, signal_binding_discovered(node_id), handle_binding_discovered
+        )
+    )
+    config_entry.async_on_unload(
+        async_dispatcher_connect(
+            hass, signal_binding_removed(node_id), handle_binding_removed
+        )
+    )

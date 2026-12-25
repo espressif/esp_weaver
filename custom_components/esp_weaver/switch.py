@@ -9,8 +9,7 @@ from typing import Final
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.const import Platform
 
-from .entity import ESPWeaverToggleEntity
-from .helpers.discovery import binding_platform_setup
+from .entity import ESPWeaverToggleEntity, binding_platform_setup
 
 # Writes are HTTP requests the ESP32 takes best one at a time.
 PARALLEL_UPDATES: Final = 1

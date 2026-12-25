@@ -13,28 +13,18 @@ The parameters are listed by their classic names; a Neo file names the ones
 over Neo's 15 bytes by a shorter id (``neo_names``).
 """
 
-from pathlib import Path
 from typing import Any
 
+from aioespweaver.profiles.product import GROUP_CLASSIC, GROUP_NEO
+from aioespweaver.profiles.resolver import REASON_CONFLICT, Resolution, resolve_bindings
 import pytest
 import yaml
 
-from custom_components.esp_weaver.profiles.product import GROUP_CLASSIC, GROUP_NEO
-from custom_components.esp_weaver.profiles.resolver import (
-    REASON_CONFLICT,
-    Resolution,
-    resolve_bindings,
-)
+from custom_components.esp_weaver.profiles.loader import BUILTIN_VENDOR, PROFILE_DIR
 from tests.conftest import shipped_registry
 from tests.profiles.neo_names import neo_param_id
 
-SHIPPED = (
-    Path(__file__).resolve().parents[2]
-    / "custom_components"
-    / "esp_weaver"
-    / "device_profiles"
-    / "espressif"
-)
+SHIPPED = PROFILE_DIR / BUILTIN_VENDOR
 
 # A product's file has one name under classic/ and under neo/.
 _FILE_OF = {GROUP_CLASSIC: "{}.yaml", GROUP_NEO: "{}.yaml"}

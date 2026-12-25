@@ -4,7 +4,7 @@
 
 """ESP-Weaver vacuum entity, driven entirely by device profiles."""
 
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.vacuum import (
     StateVacuumEntity,
@@ -13,8 +13,7 @@ from homeassistant.components.vacuum import (
 )
 from homeassistant.const import Platform
 
-from .entity import ATTR_ACTIVITY, ESPWeaverActivityEntity
-from .helpers.discovery import binding_platform_setup
+from .entity import ATTR_ACTIVITY, ESPWeaverActivityEntity, binding_platform_setup
 
 # Writes are HTTP requests the ESP32 takes best one at a time.
 PARALLEL_UPDATES: Final = 1
@@ -39,6 +38,7 @@ class ESPWeaverVacuum(ESPWeaverActivityEntity, StateVacuumEntity):
     One parameter carries the activity; every button writes to it.
     """
 
+    @override
     def _configure(self) -> None:
         """Set up the vacuum."""
         self._bind_commands(
@@ -58,31 +58,38 @@ class ESPWeaverVacuum(ESPWeaverActivityEntity, StateVacuumEntity):
         return features
 
     @property
+    @override
     def activity(self) -> VacuumActivity | None:
         """Return what the vacuum is doing."""
         return self._reported(VacuumActivity)
 
     @property
+    @override
     def fan_speed(self) -> str | None:
         """Return the suction setting, if the device has one."""
         return self._value(ATTR_FAN_SPEED, str)
 
+    @override
     async def async_start(self) -> None:
         """Start cleaning."""
         await self._command("start")
 
+    @override
     async def async_pause(self) -> None:
         """Pause cleaning."""
         await self._command("pause")
 
+    @override
     async def async_stop(self, **kwargs: Any) -> None:
         """Stop cleaning."""
         await self._command("stop")
 
+    @override
     async def async_return_to_base(self, **kwargs: Any) -> None:
         """Send the vacuum back to its dock."""
         await self._command("return_home")
 
+    @override
     async def async_set_fan_speed(self, fan_speed: str, **kwargs: Any) -> None:
         """Change the suction setting."""
         await self._apply({ATTR_FAN_SPEED: fan_speed})

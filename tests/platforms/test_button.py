@@ -7,14 +7,14 @@
 from typing import Any
 from unittest.mock import MagicMock
 
-from homeassistant.components.button import ButtonDeviceClass
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from aioespweaver.profiles.binding import EntityBinding, ParamBinding
+from aioespweaver.profiles.schema import AttributeSpec
 import pytest
 
 from custom_components.esp_weaver.button import ESPWeaverButton
-from custom_components.esp_weaver.profiles.binding import EntityBinding, ParamBinding
-from custom_components.esp_weaver.profiles.schema import AttributeSpec
+from homeassistant.components.button import ButtonDeviceClass
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from tests.conftest import (
     TEST_DEVICE_NAME,
     TEST_NODE_ID,

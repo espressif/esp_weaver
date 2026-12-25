@@ -40,7 +40,7 @@
 | 开发板 | ESP32、ESP32-C3、ESP32-C6 或 ESP32-S3 开发板一块，USB 数据线一根。评估中心为这几种开发板提供预编译固件；建议选用带板载 RGB LED 的开发板，便于直接观察灯的变化。ESP-Weaver 支持的全部芯片见 [README](../README_zh.md#设备固件) |
 | 电脑 | 安装 Chrome 或 Edge 浏览器。网页烧录依赖 Web Serial，其他浏览器无法使用 |
 | App | ESP RainMaker Apps，用于为开发板配网。评估中心页面右侧的「ESP RainMaker Home App」面板提供网页版和手机版：网页版直接在页面中运行，不需要安装；手机版在「手机 App」页签中下载（分全球版和中国版）。两者都需要注册并登录 ESP RainMaker 账号 |
-| Home Assistant | 2025.12.5 或更新版本，OS、Container 等各种安装方式均可 |
+| Home Assistant | 2026.11.0 或更新版本，OS、Container 等各种安装方式均可 |
 | 网络 | 一个 2.4 GHz 的 Wi-Fi（评估中心的配网说明要求使用 2.4 GHz）。Home Assistant 与开发板必须位于同一个局域网网段，原因见下文 |
 
 ### 还没有 Home Assistant 时
@@ -117,7 +117,7 @@ ESP-Weaver 是自定义集成，目前不在 Marketplace 的默认目录中，�
 https://github.com/espressif/esp_weaver
 ```
 
-推荐通过 Home Assistant 内置的 Marketplace 安装。Marketplace 从 Home Assistant 2026.11 开始提供，版本号可在 **设置** → **关于 Home Assistant** 中查看。安装时，Home Assistant 主机需要能够访问 GitHub。
+推荐通过 Home Assistant 内置的 Marketplace 安装。ESP-Weaver 需要 Home Assistant 2026.11.0 或更新版本，版本号可在 **设置** → **关于 Home Assistant** 中查看。安装时，Home Assistant 主机需要能够访问 GitHub。
 
 ### 通过 Marketplace 安装
 
@@ -142,7 +142,7 @@ Marketplace 的部分页面在中文界面下仍显示英文，下面的页面�
 
 ### 其他安装方式
 
-Home Assistant 低于 2026.11 时没有 Marketplace，可以先升级 Home Assistant，或者采用下面的方式：
+ESP-Weaver 也可以采用下面的方式安装：
 
 - **手动安装**：把仓库中的 `custom_components/esp_weaver` 目录复制到 Home Assistant 配置目录下的 `custom_components/` 中，然后重启 Home Assistant。详细说明和安装脚本见 [README 的「安装」一节](../README_zh.md#安装)。
 - **HACS**：已经在使用 [HACS](https://hacs.xyz/docs/use/) 时，也可以在 HACS 中以自定义存储库的方式添加上面的仓库地址，下载 ESP-Weaver 后重启 Home Assistant。
@@ -158,7 +158,7 @@ Home Assistant 低于 2026.11 时没有 Marketplace，可以先升级 Home Assis
 | 1. 上传产品配置文件 | 添加 ESP-Weaver 设备 | 不上传，直接点击 **下一步** |
 | 2. 选择厂商 | 选择厂商 | 选择 **乐鑫** |
 | 3. 选择产品 | 选择 乐鑫 产品 | 选择 **灯泡-\*** |
-| 4. 选择设备 | 选择设备 | 选择 **Other device-1** |
+| 4. 选择设备 | 选择设备 | 选择 **其他设备-1** |
 | 5. 输入 PoP | 输入设备所有权凭证（PoP） | 输入第三步记下的本地控制 PoP |
 
 从第 2 页开始，每一页底部都有一个 **操作** 下拉框，默认是 **下一步**，保持默认并点击 **提交** 即进入下一页；需要返回修改时，把它改成 **上一步** 再点击 **提交**。
@@ -186,14 +186,14 @@ Home Assistant 低于 2026.11 时没有 Marketplace，可以先升级 Home Assis
 - **选「灯泡」，不要选「灯」。** 两者是不同的 RainMaker 设备类型。`led_light` 固件声明的设备类型是 `esp.device.lightbulb`，对应「灯泡」。产品配置按设备类型精确匹配，选择「灯」时设备仍然可以添加，但不会有灯光实体，只有重启、时区等配套实体。
 - **产品名后面的 `-*` 是该产品对应的设备型号。** 这里的 `*` 是一个普通的型号字符串，不是通配符：乐鑫内置的产品配置都写 `*`，对应型号为 `*` 的设备；厂商为具体产品编写的配置会在这里写明自己的型号，例如 `F1`。
 
-同一产品存在多个来源的版本时，名称旁会标注 **内置**、**自定义文件**、**已保存** 或 **在线**。在线产品列表来自 GitHub，Home Assistant 无法访问 GitHub 时，内置产品仍然可用。
+同一产品存在多个来源的版本时，名称旁会标注 **内置**、**自定义文件** 或 **已保存**。内置产品来自随集成安装的 `esp-weaver-profiles` PyPI 包，不依赖网络连接。
 
 ### 4. 选择设备
 
 ESP-Weaver 在局域网中查找已开启本地控制且尚未添加的设备，并把它们分成两类列出：
 
-- 通过 mDNS 广播了型号且型号与所选产品一致的设备，显示为「产品名-型号-编号」，例如 `Lightbulb-*-1`；
-- 没有广播型号的设备，显示为 `Other device-1`、`Other device-2`。
+- 通过 mDNS 广播了型号且型号与所选产品一致的设备，显示为「产品名-型号-编号」，例如 `灯泡-*-1`；
+- 没有广播型号的设备，显示为 `其他设备-1`、`其他设备-2`。
 
 广播了型号但型号与所选产品不一致的设备不会出现在列表中。
 
@@ -201,13 +201,13 @@ ESP-Weaver 在局域网中查找已开启本地控制且尚未添加的设备，
 
 | 固件 | mDNS TXT 记录中的 `model` | 在「灯泡-\*」下的显示 |
 |---|---|---|
-| 评估中心提供的预编译固件 | 没有这一项 | **Other device-1**，可以添加 |
-| 自行编译的带 `model` TXT 记录的固件，并在代码中把型号设为 `*` | `*` | **Lightbulb-\*-1**，可以添加 |
+| 评估中心提供的预编译固件 | 没有这一项 | **其他设备-1**，可以添加 |
+| 自行编译的带 `model` TXT 记录的固件，并在代码中把型号设为 `*` | `*` | **灯泡-\*-1**，可以添加 |
 | 自行编译的带 `model` TXT 记录的固件，但没有设置型号 | 工程名 `led_light` | 不列出，向导提示没有与所选产品匹配的设备 |
 
-按本文操作时，您的开发板显示为 **Other device-1**，选择它即可。这是正常现象，不代表所选产品不匹配。第三种情况的处理方法见[下一步](#下一步)。
+按本文操作时，您的开发板显示为 **其他设备-1**，选择它即可。这是正常现象，不代表所选产品不匹配。第三种情况的处理方法见[下一步](#下一步)。
 
-![添加向导第 4 页：设备列表同时列出已广播型号的 Lightbulb-*-1 和未广播型号的 Other device-1](figures/ui_png/ui-wizard-device-list-other-device-zh.png)
+![添加向导第 4 页：设备列表同时列出已广播型号的 灯泡-*-1 和未广播型号的 其他设备-1](figures/ui_png/ui-wizard-device-list-other-device-zh.png)
 
 列表中的名称不包含节点 ID 或 IP 地址。局域网内有多台未添加的设备时，建议先让其他设备断电，只保留待添加的这一台。
 
@@ -312,7 +312,7 @@ RainMaker 固件不会主动向 Home Assistant 推送状态，ESP-Weaver 通过�
 
 ![点击齿轮后的「更换产品」对话框，显示当前产品并重新选择厂商](figures/ui_png/ui-change-product-zh.png)
 
-对添加时广播过型号的设备，所选产品的型号与设备上报的型号不一致时，会显示「产品不匹配」页，列出所选产品和设备型号。此时产品不会更改：点击 **提交** 可以重新选择，关闭对话框则保留当前产品。以 Other device 添加的设备不核对型号。截图中的产品「灯泡 A1」是为演示上传的自定义配置。
+对添加时广播过型号的设备，所选产品的型号与设备上报的型号不一致时，会显示「产品不匹配」页，列出所选产品和设备型号。此时产品不会更改：点击 **提交** 可以重新选择，关闭对话框则保留当前产品。以「其他设备」添加的设备不核对型号。截图中的产品「灯泡 A1」是为演示上传的自定义配置。
 
 ![「产品不匹配」页：显示所选产品与设备型号，产品未更改](figures/ui_png/ui-product-mismatch-zh.png)
 
@@ -338,14 +338,14 @@ RainMaker 固件不会主动向 Home Assistant 推送状态，ESP-Weaver 通过�
 ### 找不到 ESP-Weaver 集成
 
 - 手动安装或通过 HACS 安装后，必须重启 Home Assistant。
-- 确认 Home Assistant 版本不低于 2025.12.5。
+- 确认 Home Assistant 版本不低于 2026.11.0。
 - 手动安装时，确认目录结构是 `<配置目录>/custom_components/esp_weaver/manifest.json`，没有多余的嵌套目录。
 - 在 Marketplace 中添加仓库失败时，确认 Home Assistant 主机可以访问 GitHub，也可以在 Marketplace 页面右上角菜单的 **下载源** 中切换下载源。
 
 ### 产品列表中没有对应产品
 
 - 确认上一页选择的厂商是 **乐鑫**。
-- `led_light` 示例使用内置产品「灯泡-\*」，不依赖网络。厂商列表或产品列表不完整时，通常是 Home Assistant 无法访问 GitHub，只影响在线产品。
+- `led_light` 示例使用内置产品「灯泡-\*」，随 `esp-weaver-profiles` 包安装，不依赖网络。对于自定义产品，请确认 profile YAML 文件已放入 `<配置目录>/esp_weaver/` 或在添加向导第一步上传。
 
 ### 设备列表中没有设备
 
@@ -367,7 +367,7 @@ RainMaker 固件不会主动向 Home Assistant 推送状态，ESP-Weaver 通过�
 
 ### 向导显示「产品不匹配」
 
-对广播了型号的设备，ESP-Weaver 连接后会用设备上报的型号再核对一次所选产品。不一致时显示「产品不匹配」页，列出所选产品和设备型号，设备不会被添加。点击 **提交** 可以重新选择产品。以 Other device 列出的设备不核对型号，所以按本文操作时不会遇到这一页；它通常出现在使用自己编写的产品配置，且配置中的 `model` 与固件不一致时。
+对广播了型号的设备，ESP-Weaver 连接后会用设备上报的型号再核对一次所选产品。不一致时显示「产品不匹配」页，列出所选产品和设备型号，设备不会被添加。点击 **提交** 可以重新选择产品。以「其他设备」列出的设备不核对型号，所以按本文操作时不会遇到这一页；它通常出现在使用自己编写的产品配置，且配置中的 `model` 与固件不一致时。
 
 ### 添加后缺少实体
 
@@ -381,12 +381,13 @@ RainMaker 固件不会主动向 Home Assistant 推送状态，ESP-Weaver 通过�
 
 ### 查看调试日志与诊断信息
 
-以上方法无法定位问题时，可以打开 ESP-Weaver 的调试日志。进入 **设置** → **工具** → **动作**，切换到 YAML 模式，执行：
+以上方法无法定位问题时，可以打开 ESP-Weaver 的调试日志。在 ESP-Weaver 集成页面（**设置** → **设备与服务** → **ESP-Weaver**）点击 **启用调试日志**，或进入 **设置** → **工具** → **动作**，切换到 YAML 模式，执行：
 
 ```yaml
 action: logger.set_level
 data:
   custom_components.esp_weaver: debug
+  aioespweaver: debug
 ```
 
 该设置立即生效，重启 Home Assistant 后失效。日志在 **设置** → **系统** → **日志** 中查看。
@@ -405,7 +406,7 @@ data:
   esp_rmaker_node_add_model(node, "*");
   ```
 
-  固件不带 `model` TXT 记录时不需要改动，设备以 Other device 列出。详见 README 的[设置型号](../README_zh.md#设置型号)。
+  固件不带 `model` TXT 记录时不需要改动，设备以「其他设备」列出。详见 README 的[设置型号](../README_zh.md#设置型号)。
 - **接入 ESP RainMaker Neo 设备。** [ESP RainMaker Neo](https://github.com/espressif/esp-rainmaker-neo-firmware) 固件启动 Neo 的本地控制服务后，设备广播 `_esp_rmaker_ctrl._tcp`（使用前文的 mDNS 查询命令时改用这个服务名），添加步骤与本文相同。ESP-Weaver 根据设备广播的服务自动区分两种固件，并使用内置产品中对应的一套配置，向导中不需要额外选择。接入后的差别有两处：设备页上的重置按钮是「网络重置」而不是「Wi-Fi 重置」；固件配置为 Security 1 且不需要 PoP 时，向导会跳过输入 PoP 的一页。
 - **为自己的产品编写产品配置。** 固件、节点配置与产品配置的对应关系见[ESP-Weaver：产品 Profile 与固件映射](esp_weaver_product_profile_and_firmware_mapping_zh.md)；从零编写的步骤见[开发产品 Profile：从固件到 Home Assistant](developing_a_product_profile_zh.md)。
 - **了解产品配置的全部细节。** 产品列表如何汇总、修改后如何生效、各字段的含义见[设备 Profile 详细说明](device_profiles_in_detail_zh.md)。

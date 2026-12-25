@@ -67,10 +67,8 @@ home-assistant.log
 # Environment overrides
 .env.local
 
-# Generated protobuf files (exclude from root/tests, but include protocol/)
-# The ESP Local Control protocol files in iot/local_ctrl/protocol/ must be committed
+# Generated protobuf files
 *_pb2.py
-!custom_components/esp_weaver/iot/local_ctrl/protocol/*_pb2.py
 
 # CI: pip cache
 .cache/

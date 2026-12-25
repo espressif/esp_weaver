@@ -10,15 +10,7 @@ directory, which is for either SDK. The list shows one line, and the SDK of
 the device picked says which file it is bound to.
 """
 
-import pytest
-
-from custom_components.esp_weaver.iot.specs.protocols import (
-    PROTOCOL_CLASSIC,
-    PROTOCOL_NEO,
-)
-from custom_components.esp_weaver.profiles.catalog import ProductLine, ProfileCatalog
-from custom_components.esp_weaver.profiles.loader import BUILTIN_VENDOR, scan_builtin
-from custom_components.esp_weaver.profiles.product import (
+from aioespweaver.profiles.product import (
     GROUP_CLASSIC,
     GROUP_NEO,
     SOURCE_BUILTIN,
@@ -27,6 +19,11 @@ from custom_components.esp_weaver.profiles.product import (
     SOURCE_REPO,
     ProductCandidate,
 )
+from aioespweaver.specs.protocols import PROTOCOL_CLASSIC, PROTOCOL_NEO
+import pytest
+
+from custom_components.esp_weaver.profiles.catalog import ProductLine, ProfileCatalog
+from custom_components.esp_weaver.profiles.loader import BUILTIN_VENDOR, scan_builtin
 
 CLASSIC = PROTOCOL_CLASSIC.key
 NEO = PROTOCOL_NEO.key

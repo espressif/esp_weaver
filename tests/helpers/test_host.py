@@ -4,18 +4,16 @@
 
 """The shipped IotHost: what it writes back into Home Assistant."""
 
-from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from unittest.mock import patch
 
-from custom_components.esp_weaver.const import CONF_NODE_ID
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
+from custom_components.esp_weaver.const import CONF_NODE_ID, DOMAIN
 from custom_components.esp_weaver.helpers.host import HomeAssistantHost
-from custom_components.esp_weaver.helpers.signals import (
-    signal_connection_error,
-    signal_connection_made,
-)
-from custom_components.esp_weaver.identity import DOMAIN
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import HomeAssistant
 
 
 def _listened(entry: MockConfigEntry) -> list[None]:
@@ -38,33 +36,6 @@ def _entry(hass: HomeAssistant, node_id: str = "node-1") -> MockConfigEntry:
     )
     entry.add_to_hass(hass)
     return entry
-
-
-class TestConnectionSignals:
-    """What the device layer says of a node's session reaches that node only."""
-
-    async def test_a_session_made_or_lost_is_signalled_for_its_node(
-        self, hass: HomeAssistant
-    ) -> None:
-        """Each coordinator listens for its own node and hears no other."""
-        heard: list[str] = []
-        for node_id in ("node-1", "node-2"):
-            async_dispatcher_connect(
-                hass,
-                signal_connection_made(node_id),
-                callback(lambda node_id=node_id: heard.append(f"made {node_id}")),
-            )
-            async_dispatcher_connect(
-                hass,
-                signal_connection_error(node_id),
-                callback(lambda node_id=node_id: heard.append(f"lost {node_id}")),
-            )
-        host = HomeAssistantHost(hass)
-
-        host.connection_made("node-1")
-        host.connection_lost("node-2")
-
-        assert heard == ["made node-1", "lost node-2"]
 
 
 class TestAddressSeen:
@@ -109,3 +80,79 @@ class TestAddressSeen:
         await hass.async_block_till_done()
 
         assert entry.data[CONF_HOST] == "192.168.1.10"
+
+
+class TestAwaitedNodeSeen:
+    """A node announcing itself while its entry waits for it sets the entry up."""
+
+    async def test_a_waiting_entry_is_set_up_at_once(self, hass: HomeAssistant) -> None:
+        """Not at the retry, which may be ten minutes off."""
+        entry = _entry(hass)
+        entry.mock_state(hass, ConfigEntryState.SETUP_RETRY)
+
+        with patch.object(hass.config_entries, "async_schedule_reload") as schedule:
+            taken = HomeAssistantHost(hass).awaited_node_seen(
+                "node-1", "192.168.1.10", 8080
+            )
+            await hass.async_block_till_done()
+
+        assert taken is True
+        schedule.assert_called_once_with(entry.entry_id)
+
+    async def test_it_is_set_up_where_the_node_announced_itself(
+        self, hass: HomeAssistant
+    ) -> None:
+        """The address is written down before the setup reads it."""
+        entry = _entry(hass)
+        entry.mock_state(hass, ConfigEntryState.SETUP_RETRY)
+        seen: list[tuple[str, int]] = []
+
+        def _schedule(_entry_id: str) -> None:
+            seen.append((entry.data[CONF_HOST], entry.data[CONF_PORT]))
+
+        with patch.object(hass.config_entries, "async_schedule_reload", _schedule):
+            HomeAssistantHost(hass).awaited_node_seen("node-1", "192.168.1.77", 8081)
+            await hass.async_block_till_done()
+
+        assert seen == [("192.168.1.77", 8081)]
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            ConfigEntryState.LOADED,
+            ConfigEntryState.SETUP_IN_PROGRESS,
+            ConfigEntryState.NOT_LOADED,
+            ConfigEntryState.SETUP_ERROR,
+        ],
+    )
+    async def test_an_entry_that_is_not_waiting_is_left_alone(
+        self, hass: HomeAssistant, state: ConfigEntryState
+    ) -> None:
+        """The announcement is the listener's to act on, as it always was."""
+        entry = _entry(hass)
+        entry.mock_state(hass, state)
+
+        with patch.object(hass.config_entries, "async_schedule_reload") as schedule:
+            taken = HomeAssistantHost(hass).awaited_node_seen(
+                "node-1", "192.168.1.77", 8081
+            )
+            await hass.async_block_till_done()
+
+        assert taken is False
+        schedule.assert_not_called()
+        assert entry.data[CONF_HOST] == "192.168.1.10"
+
+    async def test_a_node_without_an_entry_is_not_waited_for(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Most announcements on a network are from somebody else's device."""
+        _entry(hass).mock_state(hass, ConfigEntryState.SETUP_RETRY)
+
+        with patch.object(hass.config_entries, "async_schedule_reload") as schedule:
+            taken = HomeAssistantHost(hass).awaited_node_seen(
+                "other", "192.168.1.77", 8081
+            )
+            await hass.async_block_till_done()
+
+        assert taken is False
+        schedule.assert_not_called()

@@ -12,9 +12,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "esp_weaver"
-version = "0.0.3"
+version = "0.0.4"
 description = "Home Assistant integration for ESP devices over local control"
-requires-python = ">=3.13.2"
+requires-python = ">=3.14.2"
 license = {text = "Apache-2.0"}
 authors = [
     {name = "Espressif Systems", email = "developer@espressif.com"}
@@ -23,7 +23,7 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: Apache Software License",
-    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
 
 # Test and lint dependencies live in requirements_test.txt (single list).
@@ -39,7 +39,9 @@ asyncio_default_fixture_loop_scope = "function"
 filterwarnings = [
     "ignore::pytest.PytestUnraisableExceptionWarning",
 ]
-addopts = "-v --tb=short"
+# -p no:respx: Home Assistant aliases httpx on import, which has to happen
+# before respx imports it; pytest-homeassistant uses respx without its plugin.
+addopts = "-v --tb=short -p no:respx"
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
@@ -54,14 +56,6 @@ markers = [
 
 [tool.coverage.run]
 source = ["custom_components/esp_weaver"]
-omit = [
-    # ESP Local Control protocol implementation, derived from Espressif's
-    # esp_local_ctrl / esp-idf-provisioning tools and kept in their style.
-    # Exercised through the client and transport tests, not measured on its
-    # own. What that leaves open: the sec_patch_ver 0 nonce handling in
-    # Security2 and the two-stream Security1 path have no test of their own.
-    "custom_components/esp_weaver/iot/local_ctrl/*",
-]
 
 [tool.coverage.report]
 fail_under = 95
@@ -79,177 +73,156 @@ exclude_lines = [
 # =============================================================================
 
 [tool.ruff]
-required-version = ">=0.13.0"
-# Exclude third-party ESP Local Control protocol implementation
-exclude = ["custom_components/esp_weaver/iot/local_ctrl"]
+required-version = ">=0.17.4"
 
 [tool.ruff.lint]
+# select, ignore, the import conventions and the banned imports are Home
+# Assistant's own lists, copied; what this repository adds is marked.
 select = [
-    # ----- Exactly as HA Core -----
-    "A001",   # Variable {name} is shadowing a Python builtin
-    "ASYNC",  # flake8-async
-    "B002",   # Python does not support the unary prefix increment
-    "B005",   # Using .strip() with multi-character strings is misleading
-    "B007",   # Loop control variable {name} not used within loop body
-    "B009",   # Do not call getattr with a constant attribute value
-    "B014",   # Exception handler with duplicate exception
-    "B015",   # Pointless comparison
-    "B017",   # pytest.raises(BaseException) should be considered evil
-    "B018",   # Found useless attribute access
-    "B023",   # Function definition does not bind loop variable {name}
-    "B024",   # `{name}` is an abstract base class, but it has no abstract methods or properties
-    "B026",   # Star-arg unpacking after a keyword argument is strongly discouraged
-    "B032",   # Possible unintentional type annotation (using :)
-    "B035",   # Dictionary comprehension uses static key
-    "B904",   # Use raise from to specify exception cause
-    "B905",   # zip() without an explicit strict= parameter
-    "BLE",
-    "C",      # complexity
-    "COM818", # Trailing comma on bare tuple prohibited
-    "D",      # docstrings
-    "DTZ003", # Use datetime.now(tz=) instead of datetime.utcnow()
-    "DTZ004", # Use datetime.fromtimestamp(ts, tz=) instead of datetime.utcfromtimestamp(ts)
-    "E",      # pycodestyle
-    "F",      # pyflakes/autoflake
-    "F541",   # f-string without any placeholders
-    "FLY",    # flynt
-    "FURB",   # refurb
-    "G",      # flake8-logging-format
-    "I",      # isort
-    "INP",    # flake8-no-pep420
-    "ISC",    # flake8-implicit-str-concat
-    "ICN001", # import conventions
-    "LOG",    # flake8-logging
-    "N804",   # First argument of a class method should be named cls
-    "N805",   # First argument of a method should be named self
-    "N815",   # Variable {name} in class scope should not be mixedCase
-    "PERF",   # Perflint
-    "PGH",    # pygrep-hooks
-    "PIE",    # flake8-pie
-    "PL",     # pylint
-    "PT",     # flake8-pytest-style
-    "PTH",    # flake8-pathlib
-    "PYI",    # flake8-pyi
-    "RET",    # flake8-return
-    "RSE",    # flake8-raise
-    "RUF005", # Consider iterable unpacking instead of concatenation
-    "RUF006", # Store a reference to the return value of asyncio.create_task
-    "RUF007", # Prefer itertools.pairwise() over zip()
-    "RUF008", # Do not use mutable default values for dataclass attributes
-    "RUF010", # Use explicit conversion flag
-    "RUF013", # PEP 484 prohibits implicit Optional
-    "RUF016", # Slice in indexed access uses wrong type
-    "RUF017", # Avoid quadratic list summation
-    "RUF018", # Avoid assignment expressions in assert statements
-    "RUF019", # Unnecessary key check before dictionary access
-    "RUF020", # {never_like} | T is equivalent to T
-    "RUF021", # Parenthesize a and b expressions when chaining
-    "RUF022", # Sort __all__
-    "RUF023", # Sort __slots__
-    "RUF024", # Do not pass mutable objects as values to dict.fromkeys
-    "RUF026", # default_factory is a positional-only argument to defaultdict
-    "RUF030", # print() call in assert statement
-    "RUF032", # Decimal() called with float literal argument
-    "RUF033", # __post_init__ method with argument defaults
-    "RUF034", # Useless if-else condition
-    "RUF059", # unused-unpacked-variable
-    "RUF100", # Unused `noqa` directive
-    "RUF101", # noqa directives that use redirected rule codes
-    "RUF200", # Failed to parse pyproject.toml
-    "S102",   # Use of exec detected
-    "S103",   # bad-file-permissions
-    "S108",   # hardcoded-temp-file
-    "S306",   # suspicious-mktemp-usage
-    "S307",   # suspicious-eval-usage
-    "S313",   # suspicious-xmlc-element-tree-usage
-    "S314",   # suspicious-xml-element-tree-usage
-    "S315",   # suspicious-xml-expat-reader-usage
-    "S316",   # suspicious-xml-expat-builder-usage
-    "S317",   # suspicious-xml-sax-usage
-    "S318",   # suspicious-xml-mini-dom-usage
-    "S319",   # suspicious-xml-pull-dom-usage
-    "S601",   # paramiko-call
-    "S602",   # subprocess-popen-with-shell-equals-true
-    "S604",   # call-with-shell-equals-true
-    "S608",   # hardcoded-sql-expression
-    "S609",   # unix-command-wildcard-injection
-    "SIM",    # flake8-simplify
-    "SLF",    # flake8-self
-    "SLOT",   # flake8-slots
-    "T100",   # Trace found: {name} used
-    "T20",    # flake8-print
-    "TC",     # flake8-type-checking
-    "TID",    # Tidy imports
-    "TRY",    # tryceratops
-    "UP",     # pyupgrade
-    "UP031",  # Use format specifiers instead of percent format
-    "UP032",  # Use f-string instead of `format` call
-    "W",      # pycodestyle
+  "A001",   # Variable {name} is shadowing a Python builtin
+  "ASYNC",  # flake8-async
+  "B",      # flake8-bugbear
+  "BLE",
+  "C",      # complexity
+  "COM818", # Trailing comma on bare tuple prohibited
+  "D",      # docstrings
+  "DTZ003", # Use datetime.now(tz=) instead of datetime.utcnow()
+  "DTZ004", # Use datetime.fromtimestamp(ts, tz=) instead of datetime.utcfromtimestamp(ts)
+  "DTZ011", # Use datetime.now(tz=).date() instead of date.today()
+  "E",      # pycodestyle
+  "F",      # pyflakes/autoflake
+  "F541",   # f-string without any placeholders
+  "FLY",    # flynt
+  "FURB",   # refurb
+  "G",      # flake8-logging-format
+  "I",      # isort
+  "INP",    # flake8-no-pep420
+  "ISC",    # flake8-implicit-str-concat
+  "ICN001", # import concentions; {name} should be imported as {asname}
+  "ICN002", # import conventions; {name} should not be imported as {asname}
+  "LOG",    # flake8-logging
+  "N804",   # First argument of a class method should be named cls
+  "N805",   # First argument of a method should be named self
+  "N806",   # Variable {name} in function should be snake_case
+  "N815",   # Variable {name} in class scope should not be mixedCase
+  "PERF",   # Perflint
+  "PGH",    # pygrep-hooks
+  "PIE",    # flake8-pie
+  "PL",     # pylint
+  "PT",     # flake8-pytest-style
+  "PTH",    # flake8-pathlib
+  "PYI",    # flake8-pyi
+  "RET",    # flake8-return
+  "RSE",    # flake8-raise
+  "RUF",    # Ruff-specific rules (see `ignore` for exclusions)
+  "S107",   # Possible hardcoded password assigned to function default
+  "S102",   # Use of exec detected
+  "S103",   # bad-file-permissions
+  "S108",   # hardcoded-temp-file
+  "S301",   # suspicious-pickle-usage
+  "S306",   # suspicious-mktemp-usage
+  "S307",   # suspicious-eval-usage
+  "S313",   # suspicious-xmlc-element-tree-usage
+  "S314",   # suspicious-xml-element-tree-usage
+  "S315",   # suspicious-xml-expat-reader-usage
+  "S316",   # suspicious-xml-expat-builder-usage
+  "S317",   # suspicious-xml-sax-usage
+  "S318",   # suspicious-xml-mini-dom-usage
+  "S319",   # suspicious-xml-pull-dom-usage
+  "S601",   # paramiko-call
+  "S602",   # subprocess-popen-with-shell-equals-true
+  "S604",   # call-with-shell-equals-true
+  "S608",   # hardcoded-sql-expression
+  "S609",   # unix-command-wildcard-injection
+  "SIM",    # flake8-simplify
+  "SLF",    # flake8-self
+  "SLOT",   # flake8-slots
+  "T100",   # Trace found: {name} used
+  "T20",    # flake8-print
+  "TC",     # flake8-type-checking
+  "TID",    # Tidy imports
+  "TRY",    # tryceratops
+  "UP",     # pyupgrade
+  "UP031",  # Use format specifiers instead of percent format
+  "UP032",  # Use f-string instead of `format` call
+  "W",      # pycodestyle
 ]
 
 ignore = [
-    # ----- Exactly as HA Core -----
-    "ASYNC109", # Async function definition with a `timeout` parameter
-    "ASYNC110", # Use `asyncio.Event` instead of awaiting `asyncio.sleep` in a `while` loop
-    "D202",     # No blank lines allowed after function docstring
-    "D203",     # 1 blank line required before class docstring
-    "D213",     # Multi-line docstring summary should start at the second line
-    "D406",     # Section name should end with a newline
-    "D407",     # Section name underlining
-    "D417",     # Missing argument descriptions in docstring
-    "E501",     # line too long
+  "ASYNC109", # Async function definition with a `timeout` parameter Use `asyncio.timeout` instead
+  "ASYNC110", # Use `asyncio.Event` instead of awaiting `asyncio.sleep` in a `while` loop
+  "ASYNC240", # Use an async function for entering the file system
+  "B008",     # Do not perform function call in argument defaults; commonly used in Home Assistant (e.g. cv.* validators)
+  "B019",     # Use of functools.lru_cache or functools.cache on methods can lead to memory leaks
+  "D202",     # No blank lines allowed after function docstring
+  "D203",     # 1 blank line required before class docstring
+  "D213",     # Multi-line docstring summary should start at the second line
+  "D406",     # Section name should end with a newline
+  "D407",     # Section name underlining
+  "D417",     # Missing argument descriptions in docstring - to allow documenting only non-obvious parameters
+  "E501",     # line too long
 
-    "PLC1901", # can be simplified as an empty string is falsey
-    "PLR0911", # Too many return statements
-    "PLR0912", # Too many branches
-    "PLR0913", # Too many arguments to function call
-    "PLR0915", # Too many statements
-    "PLR2004", # Magic value used in comparison
-    "PLW1641", # __eq__ without __hash__
-    "PLW2901", # Outer variable overwritten by inner target
-    "PT011",   # pytest.raises is too broad
-    "PT018",   # Assertion should be broken down into multiple parts
-    "RUF001",  # String contains ambiguous unicode character
-    "RUF002",  # Docstring contains ambiguous unicode character
-    "RUF003",  # Comment contains ambiguous unicode character
-    "RUF015",  # Prefer next(...) over single element slice
-    "SIM102",  # Use a single if statement instead of nested if statements
-    "SIM103",  # Return the condition directly
-    "SIM108",  # Use ternary operator instead of if-else-block
-    "SIM115",  # Use context handler for opening files
+  "PLC1901", # {existing} can be simplified to {replacement} as an empty string is falsey; too many false positives
+  "PLR0911", # Too many return statements ({returns} > {max_returns})
+  "PLR0912", # Too many branches ({branches} > {max_branches})
+  "PLR0913", # Too many arguments to function call ({c_args} > {max_args})
+  "PLR0915", # Too many statements ({statements} > {max_statements})
+  "PLR0917", # Too many positional arguments defined for a function ({p_args} > {max_args})
+  "PLR2004", # Magic value used in comparison, consider replacing {value} with a constant variable
+  "PLW0108", # Unnecessary lambda wrapping a function call; can often be replaced by the function itself
+  "PLW1641", # __eq__ without __hash__
+  "PLW2901", # Outer {outer_kind} variable {name} overwritten by inner {inner_kind} target
+  "PT011",   # pytest.raises({exception}) is too broad, set the `match` parameter or use a more specific exception
+  "PT018",   # Assertion should be broken down into multiple parts
+  "RUF001",  # String contains ambiguous unicode character.
+  "RUF012",  # Mutable class attributes should be annotated with typing.ClassVar
+  "RUF015",  # Prefer next(...) over single element slice
+  "RUF043",  # Pattern passed to match= contains metacharacters but is neither escaped nor raw
+  "SIM102",  # Use a single if statement instead of nested if statements
+  "SIM103",  # Return the condition {condition} directly
+  "SIM108",  # Use ternary operator {contents} instead of if-else-block
+  "SIM115",  # Use context handler for opening files
 
-    # Moving imports into type-checking blocks can mess with pytest.patch()
-    "TC001", # Move application import into a type-checking block
-    "TC002", # Move third-party import into a type-checking block
-    "TC003", # Move standard library import into a type-checking block
-    "TC006", # Add quotes to type expression in typing.cast()
+  # Moving imports into type-checking blocks can mess with pytest.patch()
+  "TC001", # Move application import {} into a type-checking block
+  "TC002", # Move third-party import {} into a type-checking block
+  "TC003", # Move standard library import {} into a type-checking block
+  # Quotes for typing.cast generally not necessary, only for performance critical paths
+  "TC006", # Add quotes to type expression in typing.cast()
 
-    "TRY003", # Avoid specifying long messages outside the exception class
-    "TRY400", # Use `logging.exception` instead of `logging.error`
+  "TRY003", # Avoid specifying long messages outside the exception class
+  "TRY400", # Use `logging.exception` instead of `logging.error`
 
-    "UP046", # Non PEP 695 generic class
-    "UP047", # Non PEP 696 generic function
-    "UP049", # Avoid private type parameter names
+  "UP047", # Non PEP 696 generic function
+  "UP049", # Avoid private type parameter names
 
-    # May conflict with the formatter
-    "W191",
-    "E111",
-    "E114",
-    "E117",
-    "D206",
-    "D300",
-    "Q",
-    "COM812",
-    "COM819",
+  # May conflict with the formatter, https://docs.astral.sh/ruff/formatter/#conflicting-lint-rules
+  "W191",
+  "E111",
+  "E114",
+  "E117",
+  "D206",
+  "D300",
+  "Q",
+  "COM812",
+  "COM819",
 
-    "PLE0605",
-    "FURB116",
+  # Disabled because ruff does not understand type of __all__ generated by a function
+  "PLE0605",
+
+  "FURB116",
+
+  # Disabled to implement in follow up PRs after ruff 0.16 bump
+  "ISC004",
+  "LOG004",
+
+  # ----- Not ignored by Home Assistant; kept here for the Chinese text in
+  # comments and docstrings of the profile tooling -----
+  "RUF002", # Docstring contains ambiguous unicode character
+  "RUF003", # Comment contains ambiguous unicode character
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# ----- Protocol code kept in the style of the Espressif tools it derives from -----
-"custom_components/esp_weaver/iot/local_ctrl/**/*.py" = ["ALL"]
-
 # ----- Aligned with HA Core patterns -----
 # Allow relative imports within components (same as HA Core)
 # HA Core: "homeassistant/components/*/*/*" = ["TID252"]
@@ -279,7 +252,48 @@ ignore = [
 ]
 
 [tool.ruff.lint.flake8-import-conventions.extend-aliases]
-voluptuous = "vol"
+"homeassistant.components.air_quality.PLATFORM_SCHEMA" = "AIR_QUALITY_PLATFORM_SCHEMA"
+"homeassistant.components.alarm_control_panel.PLATFORM_SCHEMA" = "ALARM_CONTROL_PANEL_PLATFORM_SCHEMA"
+"homeassistant.components.binary_sensor.PLATFORM_SCHEMA" = "BINARY_SENSOR_PLATFORM_SCHEMA"
+"homeassistant.components.button.PLATFORM_SCHEMA" = "BUTTON_PLATFORM_SCHEMA"
+"homeassistant.components.calendar.PLATFORM_SCHEMA" = "CALENDAR_PLATFORM_SCHEMA"
+"homeassistant.components.camera.PLATFORM_SCHEMA" = "CAMERA_PLATFORM_SCHEMA"
+"homeassistant.components.climate.PLATFORM_SCHEMA" = "CLIMATE_PLATFORM_SCHEMA"
+"homeassistant.components.conversation.PLATFORM_SCHEMA" = "CONVERSATION_PLATFORM_SCHEMA"
+"homeassistant.components.cover.PLATFORM_SCHEMA" = "COVER_PLATFORM_SCHEMA"
+"homeassistant.components.date.PLATFORM_SCHEMA" = "DATE_PLATFORM_SCHEMA"
+"homeassistant.components.datetime.PLATFORM_SCHEMA" = "DATETIME_PLATFORM_SCHEMA"
+"homeassistant.components.device_tracker.PLATFORM_SCHEMA" = "DEVICE_TRACKER_PLATFORM_SCHEMA"
+"homeassistant.components.event.PLATFORM_SCHEMA" = "EVENT_PLATFORM_SCHEMA"
+"homeassistant.components.fan.PLATFORM_SCHEMA" = "FAN_PLATFORM_SCHEMA"
+"homeassistant.components.geo_location.PLATFORM_SCHEMA" = "GEO_LOCATION_PLATFORM_SCHEMA"
+"homeassistant.components.humidifier.PLATFORM_SCHEMA" = "HUMIDIFIER_PLATFORM_SCHEMA"
+"homeassistant.components.image.PLATFORM_SCHEMA" = "IMAGE_PLATFORM_SCHEMA"
+"homeassistant.components.image_processing.PLATFORM_SCHEMA" = "IMAGE_PROCESSING_PLATFORM_SCHEMA"
+"homeassistant.components.lawn_mower.PLATFORM_SCHEMA" = "LAWN_MOWER_PLATFORM_SCHEMA"
+"homeassistant.components.light.PLATFORM_SCHEMA" = "LIGHT_PLATFORM_SCHEMA"
+"homeassistant.components.lock.PLATFORM_SCHEMA" = "LOCK_PLATFORM_SCHEMA"
+"homeassistant.components.media_player.PLATFORM_SCHEMA" = "MEDIA_PLAYER_PLATFORM_SCHEMA"
+"homeassistant.components.notify.PLATFORM_SCHEMA" = "NOTIFY_PLATFORM_SCHEMA"
+"homeassistant.components.number.PLATFORM_SCHEMA" = "NUMBER_PLATFORM_SCHEMA"
+"homeassistant.components.remote.PLATFORM_SCHEMA" = "REMOTE_PLATFORM_SCHEMA"
+"homeassistant.components.scene.PLATFORM_SCHEMA" = "SCENE_PLATFORM_SCHEMA"
+"homeassistant.components.select.PLATFORM_SCHEMA" = "SELECT_PLATFORM_SCHEMA"
+"homeassistant.components.sensor.PLATFORM_SCHEMA" = "SENSOR_PLATFORM_SCHEMA"
+"homeassistant.components.siren.PLATFORM_SCHEMA" = "SIREN_PLATFORM_SCHEMA"
+"homeassistant.components.stt.PLATFORM_SCHEMA" = "STT_PLATFORM_SCHEMA"
+"homeassistant.components.switch.PLATFORM_SCHEMA" = "SWITCH_PLATFORM_SCHEMA"
+"homeassistant.components.text.PLATFORM_SCHEMA" = "TEXT_PLATFORM_SCHEMA"
+"homeassistant.components.time.PLATFORM_SCHEMA" = "TIME_PLATFORM_SCHEMA"
+"homeassistant.components.todo.PLATFORM_SCHEMA" = "TODO_PLATFORM_SCHEMA"
+"homeassistant.components.tts.PLATFORM_SCHEMA" = "TTS_PLATFORM_SCHEMA"
+"homeassistant.components.vacuum.PLATFORM_SCHEMA" = "VACUUM_PLATFORM_SCHEMA"
+"homeassistant.components.valve.PLATFORM_SCHEMA" = "VALVE_PLATFORM_SCHEMA"
+"homeassistant.components.update.PLATFORM_SCHEMA" = "UPDATE_PLATFORM_SCHEMA"
+"homeassistant.components.wake_word.PLATFORM_SCHEMA" = "WAKE_WORD_PLATFORM_SCHEMA"
+"homeassistant.components.water_heater.PLATFORM_SCHEMA" = "WATER_HEATER_PLATFORM_SCHEMA"
+"homeassistant.components.weather.PLATFORM_SCHEMA" = "WEATHER_PLATFORM_SCHEMA"
+"homeassistant.core.DOMAIN" = "HOMEASSISTANT_DOMAIN"
 "homeassistant.helpers.area_registry" = "ar"
 "homeassistant.helpers.category_registry" = "cr"
 "homeassistant.helpers.config_validation" = "cv"
@@ -288,7 +302,18 @@ voluptuous = "vol"
 "homeassistant.helpers.floor_registry" = "fr"
 "homeassistant.helpers.issue_registry" = "ir"
 "homeassistant.helpers.label_registry" = "lr"
+"homeassistant.util.color" = "color_util"
 "homeassistant.util.dt" = "dt_util"
+"homeassistant.util.json" = "json_util"
+"homeassistant.util.location" = "location_util"
+"homeassistant.util.logging" = "logging_util"
+"homeassistant.util.network" = "network_util"
+"homeassistant.util.ulid" = "ulid_util"
+"homeassistant.util.uuid" = "uuid_util"
+"homeassistant.util.yaml" = "yaml_util"
+
+[tool.ruff.lint.flake8-import-conventions.banned-aliases]
+"probatio" = ["vol"]
 
 [tool.ruff.lint.flake8-pytest-style]
 fixture-parentheses = false
@@ -298,10 +323,20 @@ mark-parentheses = false
 "async_timeout".msg = "use asyncio.timeout instead"
 "pytz".msg = "use zoneinfo instead"
 "tests".msg = "You should not import tests"
+"voluptuous".msg = "use probatio instead"
+"httpx".msg = "use httpx2 instead"
+"httpcore".msg = "use httpcore2 instead"
+"homeassistant.helpers.config_validation.ensure_list".msg = "use probatio.EnsureList() instead"
+"homeassistant.helpers.config_validation.port".msg = "use probatio.Port() instead"
+"homeassistant.helpers.config_validation.has_at_least_one_key".msg = "use probatio.AtLeastOne instead"
+"homeassistant.helpers.config_validation.has_at_most_one_key".msg = "use probatio.AtMostOne instead"
+"__future__.annotations".msg = "It should not be needed because Home Assistant requires Python 3.14+"
 
 [tool.ruff.lint.isort]
 force-sort-within-sections = true
-known-first-party = ["custom_components.esp_weaver"]
+# Home Assistant counts as first party, as it does in its own repository, so
+# that imports are grouped here the way they are there.
+known-first-party = ["custom_components.esp_weaver", "homeassistant"]
 combine-as-imports = true
 split-on-trailing-comma = false
 
@@ -318,24 +353,19 @@ property-decorators = ["propcache.api.cached_property"]
 # =============================================================================
 
 [tool.pylint.main]
-py-version = "3.13"
-# Ignore protobuf generated files and third-party local_ctrl code
-ignore-patterns = [".*_pb2\\.py"]
-ignore-paths = ["custom_components/esp_weaver/iot/local_ctrl"]
+py-version = "3.14"
 
 [tool.pylint.format]
 max-line-length = 88
 
 [tool.pylint.classes]
-# Entities take their shape in _configure, and the config flow's shared
-# profile-choice steps in _init_profile_choice; __init__ calls both, so an
+# Entities take their shape in _configure, which __init__ calls, so an
 # attribute first set there is not set "outside __init__".
 defining-attr-methods = [
     "__init__",
     "__new__",
     "__post_init__",
     "_configure",
-    "_init_profile_choice",
 ]
 
 [tool.pylint.messages_control]
@@ -374,7 +404,7 @@ disable = [
 # =============================================================================
 
 [tool.mypy]
-python_version = "3.13"
+python_version = "3.14"
 show_error_codes = true
 follow_imports = "normal"
 local_partial_types = true
@@ -385,7 +415,7 @@ warn_incomplete_stub = true
 warn_redundant_casts = true
 warn_unused_configs = true
 warn_unused_ignores = true
-enable_error_code = ["deprecated", "ignore-without-code", "redundant-self", "truthy-iterable"]
+enable_error_code = ["deprecated", "explicit-override", "ignore-without-code", "redundant-self", "truthy-iterable"]
 disable_error_code = ["annotation-unchecked", "import-not-found", "import-untyped"]
 extra_checks = false
 check_untyped_defs = true
@@ -397,29 +427,30 @@ disallow_untyped_defs = true
 warn_return_any = true
 warn_unreachable = true
 
-# The protocol code is not typed to this standard; its interface to the rest
-# of the package is the client and transport modules, which are.
 exclude = [
-    "custom_components/esp_weaver/iot/local_ctrl/",
     ".venv/",
 ]
 # Use explicit package bases to avoid duplicate module detection
 explicit_package_bases = true
 mypy_path = "."
 
-# ESP Local Control protocol code, derived from Espressif's provisioning
-# tools; not held to the package's typing standard (see exclude above).
+# Names are imported from where they are defined, not from a module that
+# happens to import them (as HA Core mypy.ini [mypy-homeassistant.*]).
 [[tool.mypy.overrides]]
 module = [
-    "custom_components.esp_weaver.iot.local_ctrl.*",
+    "custom_components.esp_weaver.*",
+    "homeassistant.*",
 ]
-ignore_errors = true
+no_implicit_reexport = true
 
-# Test files: relaxed typing rules (exactly as HA Core mypy.ini [mypy-tests.*])
+# Test files: relaxed typing rules (as HA Core mypy.ini [mypy-tests.*]).
+# Home Assistant does not type-check its tests at all, so @override is not
+# asked of the ones here either.
 [[tool.mypy.overrides]]
 module = [
     "tests.*",
 ]
+disable_error_code = ["explicit-override"]
 check_untyped_defs = false
 disallow_incomplete_defs = false
 disallow_subclassing_any = false
